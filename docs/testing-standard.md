@@ -17,32 +17,13 @@ Windows 未激活环境时用 `.\.venv\Scripts\python.exe` 代替 `python`。首
 
 ### 离线案例的可重复核对
 
-[README](../README.md) 是五个演示预期的维护入口。以下脚本用于仓库根目录离线复核，内含本版的决定快照。策略变动时须先由授权人确认预期变化，再同步维护文档与断言。
+[README](../README.md) 列出演示预期。[自动回归](../tests/test_demo_decisions.py)在独立临时目录启动两个 CLI 子进程，逐个比较五个案例的最终决定，缺失、重复或结论不符都会失败。修改预期前先由人类确认业务变化，并同步更新两处。
 
-```python
-import re
-import subprocess
-import sys
-
-expected = {
-    "normal": "APPROVED",
-    "fraud": "REJECTED",
-    "review": "MANUAL_REVIEW",
-    "supplement": "SUPPLEMENT",
-    "compliance": "REJECTED",
-}
-for options in ([], ["--concurrent"]):
-    run = subprocess.run(
-        [sys.executable, "-X", "utf8", "main.py", *options],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    )
-    rows = re.findall(r"^\s*([a-z]+)\s+->\s+([A-Z_]+)\s*$", run.stdout, re.MULTILINE)
-    if len(rows) != len(expected) or dict(rows) != expected:
-        raise AssertionError((options, rows))
-    print(options or ["sync"], len(rows), "cases matched")
+```bash
+python -m unittest discover -s tests -p "test_demo_decisions.py" -v
 ```
 
-这个例子只核对最终决定。额度、利率、理由、审计与真实基础设施连通性须单独验证。演示案例只能覆盖部分路径。
+该测试只核对最终决定。额度、利率、理由、审计与真实基础设施连通性须单独验证。[质量检查指南](quality-gates.md)说明本地和 GitHub Actions 的执行方式及覆盖率口径。
 
 ## 按变更选测试
 

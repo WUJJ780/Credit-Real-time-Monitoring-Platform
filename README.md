@@ -2,7 +2,7 @@
 
 面向零售信贷业务的 **LangGraph 多 Agent 协作风控工作台**。使用虚构案例演示进件审核、反欺诈、信用评估、审批决策、合规审计与贷后管理。
 
-> [系统架构](docs/architecture.md) · [开发规范总入口](CONTRIBUTING.md) · [AI 开发指引](AGENTS.md) · [账号与权限](docs/authentication.md)
+> [系统架构](docs/architecture.md) · [开发规范总入口](CONTRIBUTING.md) · [提交与 CI 检查](docs/quality-gates.md) · [AI 开发指引](AGENTS.md) · [账号与权限](docs/authentication.md)
 >
 > 提交变更前，按[人工确认规范](docs/human-approval.md)判断授权范围，用[可维护性标准](docs/human-maintainability.md)核对接手条件。重大选择查[决策记录](docs/adr/README.md)，开发、评审和交接使用[模板](docs/templates/README.md)。
 

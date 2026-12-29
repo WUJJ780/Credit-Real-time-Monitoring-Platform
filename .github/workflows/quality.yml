@@ -1,0 +1,78 @@
+name: Engineering checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check PR whitespace and legacy exceptions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --check "$BASE_SHA" HEAD
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          baseline = Path(".quality-baseline.json")
+          base = os.environ["BASE_SHA"]
+          # The first PR installs the baseline. Later PRs can only remove exceptions.
+          if subprocess.check_output(["git", "ls-tree", base, "--", str(baseline)]):
+              old = json.loads(subprocess.check_output(["git", "show", f"{base}:{baseline}"]))
+              for check, files in json.loads(baseline.read_text()).items():
+                  for name, digest in files.items():
+                      if old.get(check, {}).get(name) != digest:
+                          raise SystemExit(f"New legacy exception: {check} {name}")
+          PY
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pip check
+      - name: Validate local hooks and run Ruff and MyPy
+        run: |
+          python -m pre_commit validate-config
+          python -m pre_commit run --all-files --verbose
+      - name: Check Python and frontend syntax
+        run: |
+          python -m compileall -q credit_risk_system server.py main.py scripts tests
+          for script in frontend/*.js; do node --check "$script"; done
+      - name: Offline authentication, quality and decision tests
+        run: |
+          python -m coverage run -m unittest discover -s tests -v
+          python -m coverage report

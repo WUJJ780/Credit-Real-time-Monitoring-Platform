@@ -36,3 +36,11 @@ Credit_risk_control/
 signing.key
 signing.key.new
 auth.sqlite3*
+
+# 本地开发检查结果
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

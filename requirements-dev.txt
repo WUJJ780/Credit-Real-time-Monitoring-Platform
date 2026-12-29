@@ -1,0 +1,19 @@
+# 仅供开发和 CI 使用。生产环境沿用 requirements.txt。
+-r requirements.txt
+
+ruff==0.14.10
+mypy==1.19.1
+pre-commit==4.5.1
+coverage==7.12.0
+
+# 兼容项目锁定的 packaging 25.0、PyYAML 6.0.3 与 Python 3.12。
+virtualenv==20.35.4
+cfgv==3.5.0
+distlib==0.4.5
+filelock==3.32.7
+identify==2.6.20
+librt==0.17.0
+mypy_extensions==1.2.0
+nodeenv==1.12.0
+pathspec==1.1.1
+platformdirs==4.16.0

@@ -51,4 +51,4 @@ assert not should_stop_polling(ApplicationStatus.PROCESSING)
 - [ ] 公开接口类型与运行行为一致，缺失、异常、空输入与边界有可重复测试。
 - [ ] 纯计算与外部访问可分别验证，名称和单位能独立理解。
 - [ ] 可通过 `python -m compileall -q credit_risk_system server.py main.py` 做语法检查，再运行[相应测试](testing-standard.md)。
-- [ ] Ruff Format、Ruff 和 MyPy 是候选自动化工具。未经另行批准不新增配置、依赖或全库改写。
+- [ ] 按[质量检查指南](quality-gates.md)运行 Ruff、格式检查和 MyPy。现有文件发生改动时清理关联问题，不夹带全库格式化。

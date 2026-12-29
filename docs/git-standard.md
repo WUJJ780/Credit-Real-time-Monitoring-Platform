@@ -2,17 +2,18 @@
 
 [贡献指南](../CONTRIBUTING.md) · [PR 模板](../.github/pull_request_template.md) · [发布规范](deployment-standard.md)
 
-目标是让审查者能看清单次修改的意图、基线、证据和撤销办法。以下是团队约定，实际仓库保护状态需另行确认。
+目标是让审查者能看清单次修改的意图、基线、证据和撤销办法。GitHub 合并条件与仓库侧核验方式见[质量检查指南](quality-gates.md)。
 
 ## 分支与提交
 
 | 分支 | 用途 | 示例 |
 | --- | --- | --- |
-| `main` | 已验收的稳定基线 | 经人类审查后合入 |
+| `main` | 稳定基线 | 经 PR 及 `quality` 检查合入。单人模式下不强制第二人审批 |
 | `feature/*` | 新功能 | `feature/application-export` |
 | `fix/*` | 行为修复 | `fix/session-expiry` |
 | `refactor/*` | 保持行为的结构调整 | `refactor/decision-builder` |
 | `docs/*` | 文档与模板 | `docs/development-standards` |
+| `ci/*` | 开发工具与持续集成 | `ci/phase-4-quality-gates` |
 | `hotfix/*` | 紧急补丁 | `hotfix/session-revocation` |
 
 从已核实的提交创建独立分支。依赖未合并功能时，在 PR 标明依赖提交，优先对该功能分支评审增量。改目标前重新检查差异，防止夹带前置功能。
@@ -24,7 +25,7 @@ git diff --cached
 git diff --cached --check
 ```
 
-提交标题使用 `type(scope): 中文动词短语`。常用类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`perf` 和 `chore`。不兼容变更用 `!` 明示并在正文写迁移路径、批准依据和回退条件。
+提交标题使用 `type(scope): 中文动词短语`。常用类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`ci`、`perf` 和 `chore`。不兼容变更用 `!` 明示并在正文写迁移路径、批准依据和回退条件。
 
 - 推荐 `test(auth): 覆盖撤销会话后的实时推送`。能从标题看出范围和可以复现的结果。
 - 反例 `update all`。把重排格式、改变审批阈值和数据库迁移合在一起，无法单独判断风险和回滚。
