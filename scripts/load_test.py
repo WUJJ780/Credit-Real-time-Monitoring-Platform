@@ -1,6 +1,6 @@
 """高并发压测脚本：向风控异步API服务发起并发申请，统计吞吐与耗时分位。
 
-用法（先启动服务: python server.py）：
+用法（先启动服务，在环境变量 CREDIT_ACCESS_TOKEN 设置风控人员的短期访问令牌）：
     python scripts/load_test.py --concurrency 50 --requests 200
     python scripts/load_test.py --concurrency 100 --requests 500 --url http://127.0.0.1:8000
 
@@ -9,11 +9,14 @@ httpx.AsyncClient 并发提交后轮询状态直至终态，汇总端到端耗�
 """
 import argparse
 import asyncio
+import os
 import random
 import statistics
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -25,7 +28,7 @@ TERMINAL = {"COMPLETED", "FAILED", "TIMEOUT"}
 CASE_TEMPLATES = ("normal", "fraud", "review", "supplement", "compliance")
 
 
-def _variant(template_name: str, index: int):
+def _variant(template_name: str, index: int, run_id: str):
     """基于演示案例模板生成独立申请单。
 
     保留模板的三要素（姓名/身份证/手机号，与Mock核验注册表一致，保证
@@ -36,7 +39,7 @@ def _variant(template_name: str, index: int):
     from credit_risk_system.models.loan import LoanApplication
 
     app: LoanApplication = build_demo_cases()[template_name].model_copy(deep=True)
-    app.application_id = f"LOAD2026{index:06d}"
+    app.application_id = f"LOAD{run_id}-{index:06d}"
     app.applicant.applicant_id = f"LOAD-CUST-{index:06d}"
     app.device.device_id = f"LOAD-DEV-{index:06d}"
     app.device.fingerprint = f"load-fp-{index}"
@@ -62,6 +65,15 @@ async def _poll_until_done(client: httpx.AsyncClient, app_id: str,
 
 
 async def run_load(base_url: str, total: int, concurrency: int) -> None:
+    target = urlsplit(base_url)
+    if target.scheme != "https" and not (target.scheme == "http" and target.hostname in
+                                         {"127.0.0.1", "::1", "localhost"}):
+        raise SystemExit("远程压测需使用 HTTPS")
+    token = os.getenv("CREDIT_ACCESS_TOKEN")
+    if not token:
+        raise SystemExit("请先设置 CREDIT_ACCESS_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"}
+    run_id = uuid4().hex[:16].upper()
     sem = asyncio.Semaphore(concurrency)
     results: list = []
     decisions: dict = {}
@@ -71,7 +83,7 @@ async def run_load(base_url: str, total: int, concurrency: int) -> None:
 
     async def one(index: int, client: httpx.AsyncClient):
         nonlocal counter
-        app = _variant(CASE_TEMPLATES[index % len(CASE_TEMPLATES)], index)
+        app = _variant(CASE_TEMPLATES[index % len(CASE_TEMPLATES)], index, run_id)
         async with sem:
             t0 = time.perf_counter()
             app_id = await _submit_one(client, app)
@@ -87,8 +99,12 @@ async def run_load(base_url: str, total: int, concurrency: int) -> None:
 
     t_start = time.perf_counter()
     # trust_env=False: 压测本机服务时不走系统代理（避免代理回502）
-    async with httpx.AsyncClient(base_url=base_url, timeout=120.0, limits=limits,
+    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=120.0, limits=limits,
                                  trust_env=False) as client:
+        profile = await client.get("/api/v1/auth/me")
+        profile.raise_for_status()
+        if not {"submit", "stats"}.issubset(profile.json()["permissions"]):
+            raise SystemExit("请使用风控人员或管理员账号进行压测")
         await asyncio.gather(*(one(i, client) for i in range(total)))
     wall = time.perf_counter() - t_start
 
@@ -104,9 +120,11 @@ async def run_load(base_url: str, total: int, concurrency: int) -> None:
               f"| p50={pct(0.50)}ms | p90={pct(0.90)}ms | p99={pct(0.99)}ms "
               f"| max={max(results):.0f}ms")
     print(f"  终态分布: {decisions}")
-    async with httpx.AsyncClient(base_url=base_url, timeout=10.0,
+    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=10.0,
                                  trust_env=False) as client:
-        stats = (await client.get("/api/v1/stats")).json()
+        response = await client.get("/api/v1/stats")
+        response.raise_for_status()
+        stats = response.json()
     print(f"  服务端统计: {stats}")
     print("=" * 72)
 

@@ -35,6 +35,7 @@ Python 3.12 · LangGraph · LangChain · OpenAI 兼容 LLM（DeepSeek/Qwen 等�
 
 ```
 credit_risk_system/
+├── auth/                    # 账号、角色授权、登录会话与令牌轮换
 ├── agents/                  # 风控Agent群（base_agent + 6岗位 + 中台 + 问答RAGAgent）
 │   └── resume/              # 统一状态定义(state.py) + 提示词库(prompts.py)
 ├── core/                    # 编排器/规则引擎/评分卡/图谱/数据层/RAG知识库/异步流水线…
@@ -69,7 +70,7 @@ cd credit-risk-workbench
 python -m venv .venv
 .venv\Scripts\activate            # Linux/Mac: source .venv/bin/activate
 
-# 一键安装全部依赖（67个包全部精确锁定版本）
+# 一键安装全部依赖（含登录与签名依赖）
 pip install -r requirements.txt
 ```
 
@@ -119,11 +120,14 @@ docker compose up -d
 
 ### 2. 启动服务（API + 可视化前端）
 
-```bash
-.venv\Scripts\python.exe server.py
+首次启动先初始化管理员并按提示设置密码。初始化只执行一次，没有默认密码。后续直接启动服务。默认监听本机，当前风控队列和助手上下文使用单进程内存。
+
+```powershell
+.\.venv\Scripts\python.exe -m credit_risk_system.auth init admin
+.\.venv\Scripts\python.exe server.py
 ```
 
-启动后浏览器访问：
+打开 [登录页](http://127.0.0.1:8000/login)，登录后点右上角用户名进入「账号与安全」。管理员可以创建申请人、风控人员和只读审计员账号。详见[权限矩阵、令牌生命周期和部署说明](docs/authentication.md)。
 
 | 页面 | 地址 | 功能 |
 |---|---|---|
@@ -133,6 +137,8 @@ docker compose up -d
 | 📖 API 文档 | http://127.0.0.1:8000/docs | Swagger 在线调试全部接口 |
 
 ### 3. API 接口速查
+
+先调用 `POST /api/v1/auth/login` 登录。下列业务接口和 SSE 均需使用 `Authorization: Bearer <access_token>`。健康检查公开。申请人只能查询本人数据，内部风控字段按角色返回。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -150,12 +156,24 @@ docker compose up -d
 
 ### 4. 高并发压测
 
-```bash
-.venv\Scripts\python.exe scripts/load_test.py --concurrency 50 --requests 200
-#  压测完成 | 总数=200 | 并发=50 | 吞吐=45.2 笔/秒 | p99=2041ms
+仅在授权的测试环境运行。压测脚本从当前进程的 `CREDIT_ACCESS_TOKEN` 环境变量读取风控人员或管理员的短期访问令牌。也可以在已登录的监控台使用批量模拟功能。
+
+```powershell
+$cred = Get-Credential -Message "请输入风控测试账号"
+$body = @{ username = $cred.UserName; password = $cred.GetNetworkCredential().Password } | ConvertTo-Json
+$authUrl = "http://127.0.0.1:8000/api/v1/auth"
+$login = Invoke-RestMethod -Method Post -Uri "$authUrl/login" -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$env:CREDIT_ACCESS_TOKEN = $login.access_token
+try {
+    .\.venv\Scripts\python.exe scripts/load_test.py --concurrency 50 --requests 200
+} finally {
+    Remove-Item Env:CREDIT_ACCESS_TOKEN
+    Invoke-RestMethod -Method Post -Uri "$authUrl/logout" -Headers @{ Authorization = "Bearer $($login.access_token)" }
+    Remove-Variable cred, body, login
+}
 ```
 
-> 压测以演示案例为模板批量生成申请，同一模板共享手机号会真实触发图谱团伙关联检测，决策保守转人工复核——属预期行为。
+压测以演示案例为模板批量生成申请，同一模板共享手机号会触发图谱关联检测，决策可能转人工复核。
 
 ### 5. 技能化工作流（Claude Code 会话内）
 

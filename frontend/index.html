@@ -6,17 +6,17 @@
   <title>信贷自动风控多Agent系统 · 实时监控台</title>
   <link rel="stylesheet" href="/frontend/style.css">
 </head>
-<body class="app-shell">
+<body data-permission="read" class="auth-pending app-shell">
   <aside class="sidebar" id="sidebar"></aside>
 
   <main class="main-area">
   <header class="app-header" id="appHeader"></header>
   <div class="layout">
     <!-- ============ 左侧：受理面板 ============ -->
-    <aside class="panel submit-panel">
+    <aside class="panel submit-panel" data-require="submit">
       <h2>① 受理申请</h2>
 
-      <section class="block">
+      <section class="block" data-require="demo">
         <h3>演示案例</h3>
         <p class="hint">5个案例覆盖全部流程分支（点击即受理）</p>
         <div class="case-grid" id="caseButtons">
@@ -28,7 +28,7 @@
         </div>
       </section>
 
-      <section class="block">
+      <section class="block" data-require="demo">
         <h3>批量模拟高并发</h3>
         <p class="hint">生成独立变体申请并发受理，实测流水线吞吐</p>
         <div class="batch-row">
@@ -48,7 +48,7 @@
     <!-- ============ 右侧：统计 + 监控 ============ -->
     <section class="main-col">
       <h2 class="visually-hidden">运行统计</h2>
-      <div class="kpi-grid" id="kpiGrid" aria-live="polite"></div>
+      <div data-require="stats" class="kpi-grid" id="kpiGrid" aria-live="polite"></div>
 
       <div class="panel dist-panel">
         <h3>决策分布 <span class="hint" id="distTotal"></span></h3>
@@ -71,6 +71,7 @@
   </footer>
   </main>
 
+  <script src="/frontend/auth.js"></script>
   <script src="/frontend/nav.js"></script>
   <script src="/frontend/app.js"></script>
 </body>

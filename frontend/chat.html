@@ -6,7 +6,7 @@
   <title>智能助手 · 信贷自动风控多Agent系统</title>
   <link rel="stylesheet" href="/frontend/style.css">
 </head>
-<body class="app-shell chat-page">
+<body data-permission="chat" class="auth-pending app-shell chat-page">
   <aside class="sidebar" id="sidebar"></aside>
 
   <main class="main-area">
@@ -24,12 +24,13 @@
 
     <div class="chat-input-row">
       <textarea id="chatInput" rows="1"
-                placeholder="描述您的需求，如：利率是多少？ / 我要补件 APP20260004 …（Enter发送，Shift+Enter换行）"></textarea>
+                placeholder="描述您的需求，如：利率是多少？ / 我要办理补件 …（Enter发送，Shift+Enter换行）"></textarea>
       <button class="primary-btn" id="sendBtn">发送</button>
     </div>
   </div>
   </main>
 
+  <script src="/frontend/auth.js"></script>
   <script src="/frontend/nav.js"></script>
   <script src="/frontend/chat.js"></script>
 </body>

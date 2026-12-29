@@ -87,7 +87,7 @@ class Settings:
     # MySQL真实模式连接池大小（同步驱动在受控线程池中并发）
     DB_POOL_SIZE: int = int(_get("DB_POOL_SIZE", "10"))
     # 异步API服务
-    SERVER_HOST: str = _get("SERVER_HOST", "0.0.0.0")
+    SERVER_HOST: str = _get("SERVER_HOST", "127.0.0.1")
     SERVER_PORT: int = int(_get("SERVER_PORT", "8000"))
 
     # ---------- 系统 ----------

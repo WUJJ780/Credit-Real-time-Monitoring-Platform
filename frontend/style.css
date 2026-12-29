@@ -694,3 +694,42 @@ h3 { font-size: 13px; color: var(--ink); margin-bottom: 6px; }
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 #toast.error { border-color: rgba(208,59,59,.6); color: #ffb4b4; }
+
+/* 身份验证和账号管理 */
+[hidden], body.auth-pending { display: none !important; }
+.layout.read-only { grid-template-columns: 1fr; }
+.account-link { margin-left: auto; overflow-wrap: anywhere; }
+.login-page { align-items: center; justify-content: center; padding: 24px; }
+.login-card { width: min(100%, 400px); padding: 32px; }
+.login-card svg { color: var(--blue-bright); margin-bottom: 16px; }
+.login-card h1, .account-wrap h1 { font-size: 22px; margin-bottom: 6px; }
+.login-card .hint, .account-wrap .hint { color: var(--ink-2); font-size: 13px; }
+.security-form { display: grid; gap: 16px; margin-top: 22px; max-width: 420px; }
+.security-form label { display: grid; gap: 6px; color: var(--ink-2); }
+.security-form input, .account-wrap select {
+  width: 100%; padding: 10px; font-size: 16px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 6px;
+  color: var(--ink); background: var(--surface-2);
+}
+.security-form input:focus, .account-wrap select:focus { outline: 2px solid var(--blue); }
+.security-form button { padding: 11px 16px; font-size: 15px; background: var(--blue-dim); }
+.security-form button:hover { background: #2668b4; }
+.feedback { color: var(--ink-2); font-size: 13px; min-height: 1.55em; }
+.account-wrap { width: min(100%, 820px); padding: 24px; margin: 0 auto; }
+.account-wrap section { margin-top: 18px; padding: 22px; }
+.security-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 13px 0; border-bottom: 1px solid var(--line); }
+.security-row span { flex: 1 1 150px; overflow-wrap: anywhere; }
+.security-row select { width: auto; font-size: 14px; }
+#users, #sessions { margin: 8px 0 20px; }
+@media (max-width: 650px) {
+  .sidebar { flex-wrap: wrap; gap: 2px; padding: 8px; }
+  .side-nav { flex-wrap: wrap; }
+  .side-nav .nav-item { padding: 7px 6px; gap: 3px; font-size: 13px; }
+  .side-doc, .side-footer, .app-header .app-title { display: none; }
+  .app-header, .account-wrap { padding: 12px; }
+  .main-col { min-width: 0; }
+  .layout { padding: 12px; grid-template-columns: minmax(0, 1fr); }
+  .app-head { flex-wrap: wrap; }
+  .app-id { overflow-wrap: anywhere; }
+}

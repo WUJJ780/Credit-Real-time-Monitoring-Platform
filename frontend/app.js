@@ -64,8 +64,9 @@ function toast(msg, isError = false) {
 
 // ---------------- 数据拉取与渲染 ----------------
 async function refreshStats() {
+  if (!Auth.can("stats")) return;
   try {
-    const r = await fetch("/api/v1/stats");
+    const r = await Auth.request("/api/v1/stats");
     if (!r.ok) return;
     const s = await r.json();
     const tiles = [
@@ -89,7 +90,7 @@ async function refreshStats() {
 async function refreshApps() {
   let hasActive = false;
   try {
-    const r = await fetch("/api/v1/applications?limit=300");
+    const r = await Auth.request("/api/v1/applications?limit=300");
     if (!r.ok) return hasActive;
     const data = await r.json();
     const seen = new Set();
@@ -139,7 +140,7 @@ function renderEmpty(empty) {
     if (!el) {
       el = document.createElement("div");
       el.className = "empty";
-      el.textContent = "暂无申请 —— 点击左侧「演示案例」或提交自定义申请单开始演示";
+      el.textContent = "暂无可查看的申请";
       $("#appList").appendChild(el);
     }
   } else {
@@ -207,7 +208,7 @@ function cardHTML(app, withDetail) {
       else if (cur === idx) cls = "current";
     } else {
       const results = final?.stage_results || {};
-      cls = key in results ? "done" : "skipped";      // 终态：按实际执行链路
+      cls = key in results || (!final?.stage_results && key === app.stage) ? "done" : "skipped";      // 终态：按实际执行链路
     }
     return `<div class="stage ${cls}"><div class="node"></div>
             <div class="name">${name}</div></div>`;
@@ -236,7 +237,7 @@ function cardHTML(app, withDetail) {
   }
 
   let detail = "";
-  if (withDetail && final) {
+  if (withDetail && final && Auth.can("internal")) {
     const reasons = (final.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
     const chain = Object.entries(final.stage_results || {}).map(([k, v]) =>
       `<span class="chip status-${v.toLowerCase()}">${stageName(k)}：${v}</span>`).join("");
@@ -256,6 +257,8 @@ function cardHTML(app, withDetail) {
         <h4>审计事件时间线（${(app.audit_events || []).length} 条）</h4>
         <ul class="audit-list">${audits || "<li>—</li>"}</ul>
       </div>`;
+  } else if (withDetail && final) {
+    detail = `<div class="detail"><p class="hint">${esc(final.supplement_notice || "审核已完成，结果见上方。")}</p></div>`;
   } else if (withDetail) {
     detail = `<div class="detail"><p class="hint">处理中，暂无详情。</p></div>`;
   }
@@ -280,31 +283,50 @@ function stageName(key) {
 }
 
 // ---------------- SSE 实时跟踪（最近一笔申请） ----------------
-function watchEvents(appId) {
+let streamController;
+async function watchEvents(appId) {
   if (!appId || appId === lastWatchedId) return;
+  streamController?.abort();
+  streamController = new AbortController();
+  const controller = streamController;
   lastWatchedId = appId;
-  const es = new EventSource(`/api/v1/applications/${appId}/events`);
-  es.onmessage = (e) => {
-    let ev;
-    try { ev = JSON.parse(e.data); } catch { return; }
-    if (ev.event === "stage") {
-      liveStages.set(appId, ev.stage);
-      const cached = appCache.get(appId);
-      if (cached) upsertCard(JSON.parse(cached));   // 即时刷新该卡环节
-    } else if (ev.event === "completed" || ev.event === "failed" || ev.event === "timeout") {
-      liveStages.delete(appId);
-      es.close();
-      toast(`${appId} 处理完成`);
+  try {
+    const r = await Auth.request(`/api/v1/applications/${encodeURIComponent(appId)}/events`,
+                                 { signal: controller.signal });
+    if (!r.ok) return;
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop();
+      for (const frame of frames) {
+        if (!frame.startsWith("data: ")) continue;
+        const ev = JSON.parse(frame.slice(6));
+        if (ev.event === "stage") {
+          liveStages.set(appId, ev.stage);
+          if (appCache.has(appId)) upsertCard(JSON.parse(appCache.get(appId)));
+        } else if (["completed", "failed", "timeout"].includes(ev.event)) {
+          toast(`${appId} 处理完成`);
+          return;
+        }
+      }
     }
-  };
-  es.onerror = () => { es.close(); liveStages.delete(appId); };
+  } catch { /* SSE 中断时仍有列表轮询 */ }
+  finally {
+    controller.abort();
+    liveStages.delete(appId);
+    if (controller === streamController) lastWatchedId = null;
+  }
 }
 
 // ---------------- 受理操作 ----------------
 async function submitDemo(caseName) {
   toast(`正在受理演示案例「${caseName}」…`);
   try {
-    const r = await fetch(`/api/v1/demo?cases=${encodeURIComponent(caseName)}`,
+    const r = await Auth.request(`/api/v1/demo?cases=${encodeURIComponent(caseName)}`,
                           { method: "POST" });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || r.statusText);
@@ -322,7 +344,7 @@ async function submitBatch() {
   btn.disabled = true;
   toast(`正在并发受理 ${times * 5} 笔申请（5类案例 × ${times}）…`);
   try {
-    const r = await fetch(`/api/v1/demo?cases=all&times=${times}`, { method: "POST" });
+    const r = await Auth.request(`/api/v1/demo?cases=all&times=${times}`, { method: "POST" });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || r.statusText);
     toast(`已并发受理 ${data.accepted} 笔申请，实时监控中`);
@@ -337,6 +359,7 @@ async function submitBatch() {
 
 // ---------------- 初始化 ----------------
 function init() {
+  if (!Auth.can("submit")) $(".layout").classList.add("read-only");
   document.querySelectorAll(".case-btn").forEach((btn) =>
     btn.addEventListener("click", () => submitDemo(btn.dataset.case)));
   $("#batchBtn").addEventListener("click", submitBatch);
@@ -349,4 +372,4 @@ function init() {
   })();
 }
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("credit-ready", init);

@@ -30,7 +30,7 @@ DOC_NAMES = {d.value for d in DocType}
 # 补件确认语句中识别资料名的宽松模式
 _DOC_MENTION_RE = re.compile("|".join(sorted(DOC_NAMES, key=len, reverse=True)))
 # 申请单号模式（APP/WEB/LOAD等前缀或纯大写字母数字编号）
-_APP_ID_RE = re.compile(r"\b[A-Z][A-Z0-9\-]{5,}\b")
+_APP_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9_-]{5,79}(?![A-Za-z0-9_-])")
 
 _STAGE_CN = {
     "dispatch": "受理", "intake": "进件审核", "antifraud": "反欺诈",
@@ -70,20 +70,20 @@ class RAGAgent:
     def __init__(self, pipeline=None):
         self.store = get_rag_store()
         self.pipeline = pipeline
-        # session_id -> {history: [(user, assistant)], pending: dict|None, updated_at: float}
-        self.sessions: Dict[str, dict] = {}
+        # (owner_id, session_id) -> {history: [(user, assistant)], pending: dict|None, updated_at: float}
+        self.sessions: Dict[tuple[str, str], dict] = {}
 
     # ============================================================
     # 主入口
     # ============================================================
-    async def chat(self, session_id: str, message: str) -> dict:
+    async def chat(self, session_id: str, message: str, *, owner_id: str) -> dict:
         """处理一轮对话，返回 {reply, action, suggestions, hint}。
 
         hint为多轮状态机提示（如"等待申请单号/等待补件确认"），
         供前端展示当前对话所处的交互状态；无待办时为None。
         """
         message = (message or "").strip()
-        session = self._session(session_id)
+        session = self._session(session_id, owner_id)
         self._evict()
 
         if not message:
@@ -96,9 +96,9 @@ class RAGAgent:
             {"role": "assistant", "text": reply_data["reply"], "ts": time.time()})
         return reply_data
 
-    def get_history(self, session_id: str) -> list:
+    def get_history(self, session_id: str, *, owner_id: str) -> list:
         """获取会话历史（多轮对话跨页面刷新恢复）。"""
-        session = self.sessions.get(session_id)
+        session = self.sessions.get((owner_id, session_id))
         return list(session["history"]) if session else []
 
     # ============================================================
@@ -182,7 +182,7 @@ class RAGAgent:
         app_id = _extract_app_id(message)
         if not app_id:
             session["pending"] = {"action": "status_app_id"}
-            return self._reply(session, "请告诉我您的申请单号（如 APP20260001）～")
+            return self._reply(session, "请告诉我监控台中的完整申请单号～")
         session.pop("pending", None)
         return await self._query_status(session, app_id)
 
@@ -190,7 +190,7 @@ class RAGAgent:
         """多轮状态机：等待用户提供申请单号。"""
         app_id = _extract_app_id(message)
         if not app_id:
-            return self._reply(session, "没有识别到申请单号，请再发一次（如 APP20260004）～")
+            return self._reply(session, "没有识别到申请单号，请复制监控台中的完整单号再试～")
         session.pop("pending", None)
         if flow == "supplement":
             return await self._query_supplement(session, app_id)
@@ -203,15 +203,14 @@ class RAGAgent:
             return await self._query_supplement(session, app_id)
         session["pending"] = {"action": "supplement_app_id"}
         return self._reply(session,
-                           "请告诉我需要补件的申请单号（如 APP20260004），我来帮您查缺失清单～",
-                           suggestions=["APP20260004"])
+                           "请复制监控台中的完整申请单号，我来帮您查缺失清单～")
 
     async def _handle_supplement_confirm(self, session: dict, message: str) -> dict:
         """多轮状态机：用户确认已补资料 → 自动重新受理 → 回报结果。"""
         pending = session.pop("pending", None) or {}
         app_id = pending.get("app_id", "")
         missing = pending.get("missing", [])
-        original = self.pipeline.get_application(app_id) if self.pipeline else None
+        original = self.pipeline.get_application(app_id, owner_id=session["owner_id"]) if self.pipeline else None
         if original is None:
             return self._reply(session, f"未找到申请单 {app_id}，无法办理补件。")
 
@@ -238,23 +237,23 @@ class RAGAgent:
         # 资料齐全：重新受理审核
         updated = original.model_copy(deep=True)
         updated.documents = docs
-        await self.pipeline.resubmit(updated)
-        final = await self.pipeline.wait(app_id, timeout=120)
+        if not await self.pipeline.resubmit(updated, owner_id=session["owner_id"]):
+            return self._reply(session, "申请状态已变化，请重新查询。")
+        final = await self.pipeline.wait(app_id, timeout=120, owner_id=session["owner_id"])
         if final is None:
             return self._reply(session, f"申请单 {app_id} 已重新受理，正在审核中，"
                                         f"稍后回复「查询进度 {app_id}」可查看结果。")
         dcn = _DECISION_CN.get(final.decision.value, final.decision.value)
-        reasons = "\n".join(f"• {r}" for r in (final.reasons or ["—"]))
         return self._reply(session,
                            f"✅ 补件办理完成！申请单 {app_id} 已重新受理审核，最新结果：\n\n"
-                           f"{dcn}\n{reasons}",
+                           f"{dcn}",
                            suggestions=["查询进度 " + app_id, "利率查询"])
 
     async def _query_supplement(self, session: dict, app_id: str) -> dict:
         """查询补件状态：SUPPLEMENT则列出缺失清单并进入确认状态机。"""
         if self.pipeline is None:
             return self._reply(session, "服务未连接，暂时无法查询补件状态。")
-        status = await self.pipeline.get_status(app_id)
+        status = await self.pipeline.get_status(app_id, owner_id=session["owner_id"])
         if status is None:
             return self._reply(session, f"未找到申请单 {app_id}，请核对单号后重试。")
         decision = (status.get("final_decision") or {}).get("decision")
@@ -278,7 +277,7 @@ class RAGAgent:
         """查询申请进度与决策。"""
         if self.pipeline is None:
             return self._reply(session, "服务未连接，暂时无法查询进度。")
-        status = await self.pipeline.get_status(app_id)
+        status = await self.pipeline.get_status(app_id, owner_id=session["owner_id"])
         if status is None:
             return self._reply(session, f"未找到申请单 {app_id}，请核对单号后重试。")
         stage = _STAGE_CN.get(status.get("stage", ""), status.get("stage", ""))
@@ -293,9 +292,6 @@ class RAGAgent:
                 reply += f"\n• 额度：{fd['final_amount']:,.0f} 元"
             if fd.get("final_rate"):
                 reply += f" | 年化：{fd['final_rate']}%"
-            reasons = fd.get("reasons") or []
-            if reasons:
-                reply += "\n• 理由：" + reasons[0] + ("…" if len(reasons) > 1 else "")
         return self._reply(session, reply,
                            suggestions=["办理补件 " + app_id] if fd and fd.get("decision") == "SUPPLEMENT"
                            else ["产品介绍", "利率查询"])
@@ -361,11 +357,11 @@ class RAGAgent:
     # ============================================================
     # 会话管理（短期记忆）
     # ============================================================
-    def _session(self, session_id: str) -> dict:
-        session = self.sessions.get(session_id)
+    def _session(self, session_id: str, owner_id: str) -> dict:
+        session = self.sessions.get((owner_id, session_id))
         if session is None:
-            session = {"history": [], "pending": None, "updated_at": time.time()}
-            self.sessions[session_id] = session
+            session = {"owner_id": owner_id, "history": [], "pending": None, "updated_at": time.time()}
+            self.sessions[(owner_id, session_id)] = session
         session["updated_at"] = time.time()
         if len(session["history"]) > _HISTORY_LIMIT * 2:
             session["history"] = session["history"][-_HISTORY_LIMIT * 2:]
@@ -401,7 +397,7 @@ class RAGAgent:
 
 
 def _extract_app_id(message: str) -> Optional[str]:
-    """从消息中提取申请单号（大写字母开头+数字/连字符，至少6位）。"""
+    """从消息中提取申请单号（字母开头，可含数字、下划线和连字符，至少6位）。"""
     m = _APP_ID_RE.search(message)
     return m.group(0) if m else None
 
