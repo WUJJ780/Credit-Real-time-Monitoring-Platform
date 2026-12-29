@@ -55,7 +55,7 @@ function collectPayload() {
     return Number.isFinite(v) && v !== 0 ? v : fallback;
   };
 
-  const ts = String(Date.now()).slice(-8);
+  const ts = crypto.randomUUID().replaceAll("-", "").toUpperCase();
   const docs = fd.getAll("docs").map((docType, i) => ({
     doc_type: docType,
     file_key: `form/${i}_${docType}.jpg`,
@@ -138,7 +138,7 @@ async function submitApplication() {
   btn.disabled = true;
   btn.textContent = "提交中…";
   try {
-    const r = await fetch("/api/v1/applications", {
+    const r = await Auth.request("/api/v1/applications", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -174,4 +174,4 @@ function init() {
   });
 }
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("credit-ready", init);

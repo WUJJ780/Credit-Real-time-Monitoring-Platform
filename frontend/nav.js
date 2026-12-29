@@ -7,8 +7,8 @@
 
 const NAV_ITEMS = [
   { href: "/",       icon: "📊", label: "实时监控台" },
-  { href: "/submit", icon: "📝", label: "申请单填写" },
-  { href: "/chat",   icon: "💬", label: "智能助手" },
+  { href: "/submit", permission: "submit", icon: "📝", label: "申请单填写" },
+  { href: "/chat", permission: "chat",   icon: "💬", label: "智能助手" },
 ];
 
 function isActive(path, href) {
@@ -26,14 +26,20 @@ function renderHeader() {
   if (!host) return;
   host.innerHTML = `
     <span class="brand-mark" aria-hidden="true">🛡</span>
-    <span class="app-title">信贷风控系统</span>`;
+    <span class="app-title">信贷风控系统</span>
+    <a class="badge link account-link" href="/account" id="currentAccount"></a>
+    <button class="badge link btn-plain" id="signOut">退出登录</button>`;
+  const labels = { applicant: "申请人", analyst: "风控", auditor: "审计", admin: "管理员" };
+  document.getElementById("currentAccount").textContent =
+    Auth.user.username + " · " + labels[Auth.user.role];
+  document.getElementById("signOut").addEventListener("click", () => Auth.logout());
 }
 
 function renderSidebar() {
   const host = document.getElementById("sidebar");
   if (!host) return;
   const path = location.pathname;
-  const nav = NAV_ITEMS.map((it) => `
+  const nav = NAV_ITEMS.filter(it => !it.permission || Auth.can(it.permission)).map((it) => `
     <a class="nav-item ${isActive(path, it.href) ? "active" : ""}" href="${it.href}">
       <span class="nav-icon">${it.icon}</span><span>${it.label}</span>
     </a>`).join("");
@@ -73,4 +79,4 @@ async function refreshHealth() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", renderChrome);
+document.addEventListener("credit-ready", renderChrome);

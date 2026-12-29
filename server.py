@@ -1,8 +1,8 @@
 """信贷风控异步API服务（FastAPI + uvicorn，高并发异步模式）。
 
 启动方式：
-    python server.py                         # 默认 0.0.0.0:8000
-    uvicorn server:app --workers 4           # 多worker生产部署
+    python server.py                         # 默认 127.0.0.1:8000
+    python -m credit_risk_system.auth init admin  # 首次启动前创建管理员
     python scripts/load_test.py              # 高并发压测
 
 接口：
@@ -22,11 +22,15 @@ from typing import List, Optional
 from uuid import uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from credit_risk_system.auth.api import Database, bearer, install, require
+from credit_risk_system.auth.policy import Principal, visible_payload
+from credit_risk_system.auth.store import AuthStore, Denied, auth_directory
 from credit_risk_system.config.settings import settings
 from credit_risk_system.core.async_pipeline import get_async_pipeline
 from credit_risk_system.core.logger import get_logger
@@ -40,6 +44,7 @@ _TERMINAL_EVENTS = ("completed", "failed", "timeout")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _app.state.auth = await asyncio.to_thread(AuthStore, auth_directory())
     logger.info("风控异步服务启动 | 决策模式=%s | 端口=%d",
                 "LLM推理+规则引擎" if settings.llm_enabled else "规则引擎（离线）",
                 settings.SERVER_PORT)
@@ -53,6 +58,25 @@ app = FastAPI(
     version="2.0-async",
     lifespan=lifespan,
 )
+
+install(app)
+
+
+@app.middleware("http")
+async def protect_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    if request.url.path in {"/", "/submit", "/chat", "/login", "/account"} or request.url.path.startswith("/frontend/"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
 
 pipeline = get_async_pipeline()
 
@@ -71,6 +95,16 @@ app.mount("/frontend", StaticFiles(directory=str(_STATIC_DIR)), name="frontend")
 async def index() -> FileResponse:
     """风控演示控制台首页。"""
     return FileResponse(_STATIC_DIR / "index.html")
+
+
+@app.get("/account", include_in_schema=False)
+async def account_page() -> FileResponse:
+    return FileResponse(_STATIC_DIR / "account.html")
+
+
+@app.get("/login", include_in_schema=False)
+async def login_page() -> FileResponse:
+    return FileResponse(_STATIC_DIR / "login.html")
 
 
 @app.get("/submit", include_in_schema=False)
@@ -96,10 +130,16 @@ async def healthz() -> dict:
 # ============================================================
 # 申请受理与查询
 # ============================================================
+async def accept(applications: List[LoanApplication], user: Principal, db: AuthStore) -> list[str]:
+    await asyncio.to_thread(db.reserve, user, [item.application_id for item in applications])
+    return await pipeline.submit_many(applications, owner_id=user.user_id)
+
+
 @app.post("/api/v1/applications", status_code=202)
-async def submit_application(application: LoanApplication) -> dict:
+async def submit_application(application: LoanApplication, db: Database,
+                             user: Principal = Depends(require("submit"))) -> dict:
     """受理贷款申请：立即返回202，后台asyncio.Task异步处理（幂等）。"""
-    app_id = await pipeline.submit(application)
+    [app_id] = await accept([application], user, db)
     return {
         "application_id": app_id,
         "message": "已受理，异步处理中",
@@ -109,54 +149,72 @@ async def submit_application(application: LoanApplication) -> dict:
 
 
 @app.post("/api/v1/applications/batch", status_code=202)
-async def submit_batch(applications: List[LoanApplication]) -> dict:
+async def submit_batch(applications: List[LoanApplication], db: Database,
+                       user: Principal = Depends(require("batch"))) -> dict:
     """批量受理：并发提交多个申请。"""
-    app_ids = await pipeline.submit_many(applications)
+    app_ids = await accept(applications, user, db)
     return {"accepted": len(app_ids), "application_ids": app_ids}
 
 
 @app.get("/api/v1/applications/{application_id}")
-async def get_application_status(application_id: str) -> dict:
+async def get_application_status(application_id: str, user: Principal = Depends(require("read"))) -> dict:
     """查询申请处理状态（SUBMITTED/PROCESSING/COMPLETED/FAILED/TIMEOUT）。"""
-    status = await pipeline.get_status(application_id)
+    status = await pipeline.get_status(application_id, owner_id=user.read_scope)
     if status is None:
         raise HTTPException(status_code=404, detail=f"申请单不存在: {application_id}")
-    return status
+    return visible_payload(status, user)
 
 
 @app.get("/api/v1/applications")
 async def list_applications(
+    user: Principal = Depends(require("read")),
     limit: int = Query(default=50, ge=1, le=1000),
 ) -> dict:
-    """列表最近受理的申请（含状态与耗时），total为受理总数。"""
-    ids = pipeline.record_ids()
+    """列表最近受理的申请（含状态与耗时），total为当前可见总数。"""
+    ids = pipeline.record_ids(owner_id=user.read_scope)
     items = []
     for app_id in reversed(ids):      # 最新受理在前
-        info = await pipeline.get_status(app_id)
+        info = await pipeline.get_status(app_id, owner_id=user.read_scope)
         if info is not None:
-            items.append(info)
+            items.append(visible_payload(info, user))
         if len(items) >= limit:
             break
     return {"total": len(ids), "count": len(items), "applications": items}
 
 
 @app.get("/api/v1/applications/{application_id}/events")
-async def stream_events(application_id: str) -> StreamingResponse:
+async def stream_events(
+    application_id: str, db: Database, user: Principal = Depends(require("read")),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer),
+) -> StreamingResponse:
     """SSE实时推送处理进度（stage/completed/failed事件）。"""
-    queue = pipeline.subscribe_events(application_id)
-    if queue is None:
+    subscription = pipeline.subscribe_events(application_id, owner_id=user.read_scope)
+    if subscription is None:
         raise HTTPException(status_code=404, detail=f"申请单不存在: {application_id}")
+
+    queue, unsubscribe = subscription
 
     async def gen():
         try:
             while True:
-                event = await queue.get()
-                payload = json.dumps(event, ensure_ascii=False, default=str)
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=10)
+                except asyncio.TimeoutError:
+                    event = None
+                # 长连接也受注销、禁用与 JWT 过期限制。
+                if await asyncio.to_thread(db.authenticate, credentials.credentials) != user:
+                    break
+                if event is None:
+                    yield ": keep-alive\n\n"
+                    continue
+                payload = json.dumps(visible_payload(event, user), ensure_ascii=False, default=str)
                 yield f"data: {payload}\n\n"
                 if event.get("event") in _TERMINAL_EVENTS:
                     break
-        except asyncio.CancelledError:
-            logger.debug("SSE客户端断开: %s", application_id)
+        except Denied:
+            return
+        finally:
+            unsubscribe()
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
@@ -168,8 +226,8 @@ async def stream_events(application_id: str) -> StreamingResponse:
 # ============================================================
 class ChatRequest(BaseModel):
     """对话请求：会话内多轮（session_id保持不变即可记住上下文）。"""
-    session_id: str = Field(description="会话ID（前端生成并保持）")
-    message: str = Field(description="用户消息")
+    session_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$", description="会话ID（前端生成并保持）")
+    message: str = Field(max_length=4000, description="用户消息")
 
 
 class SupplementRequest(BaseModel):
@@ -178,39 +236,36 @@ class SupplementRequest(BaseModel):
 
 
 @app.post("/api/v1/chat")
-async def chat(req: ChatRequest) -> dict:
+async def chat(req: ChatRequest, user: Principal = Depends(require("chat"))) -> dict:
     """智能助手对话：理解需求→检索知识库→回答/引导操作/办理补件。
 
     返回 {reply, action?, suggestions?, hint?}：
       action.type=navigate 时前端跳转 action.url（如申请单填写页）；
       hint 为多轮状态机提示（等待申请单号/等待补件确认）。
     """
-    return await rag_agent.chat(req.session_id, req.message)
+    return await rag_agent.chat(req.session_id, req.message, owner_id=user.user_id)
 
 
 @app.get("/api/v1/chat/history/{session_id}")
-async def chat_history(session_id: str) -> dict:
+async def chat_history(session_id: str, user: Principal = Depends(require("chat"))) -> dict:
     """获取会话历史：前端刷新/重开页面后恢复多轮对话上下文。"""
-    return {"session_id": session_id, "history": rag_agent.get_history(session_id)}
+    return {"session_id": session_id, "history": rag_agent.get_history(session_id, owner_id=user.user_id)}
 
 
 @app.post("/api/v1/applications/{application_id}/supplement", status_code=202)
-async def supplement_application(application_id: str, body: SupplementRequest) -> dict:
+async def supplement_application(application_id: str, body: SupplementRequest,
+                                 user: Principal = Depends(require("supplement"))) -> dict:
     """补件重新受理：以补齐后的资料清单重新跑完整风控流程。
 
     仅当原申请为SUPPLEMENT终态时允许（其他终态直接拒绝）。
     """
-    original = pipeline.get_application(application_id)
+    original = pipeline.get_application(application_id, owner_id=user.user_id)
     if original is None:
         raise HTTPException(status_code=404, detail=f"申请单不存在: {application_id}")
-    status_now = await pipeline.get_status(application_id)
-    decision = (status_now or {}).get("final_decision", {}).get("decision")
-    if decision != "SUPPLEMENT":
-        raise HTTPException(status_code=400,
-                            detail=f"该申请无需补件（当前决策: {decision or '处理中'}）")
     updated = original.model_copy(deep=True)
     updated.documents = body.documents
-    await pipeline.resubmit(updated)
+    if not await pipeline.resubmit(updated, owner_id=user.user_id):
+        raise HTTPException(409, "该申请当前无需补件")
     return {
         "application_id": application_id,
         "message": "补件已受理，重新审核中",
@@ -223,6 +278,7 @@ async def supplement_application(application_id: str, body: SupplementRequest) -
 # ============================================================
 @app.post("/api/v1/demo", status_code=202)
 async def submit_demo_cases(
+    db: Database, user: Principal = Depends(require("demo")),
     cases: Optional[str] = Query(default=None,
                                  description="逗号分隔: normal,fraud,review,supplement,compliance（默认全部）"),
     times: int = Query(default=1, ge=1, le=500,
@@ -245,15 +301,19 @@ async def submit_demo_cases(
     if unknown:
         raise HTTPException(status_code=400, detail=f"未知案例: {unknown}")
     if times == 1:
-        app_ids = await pipeline.submit_many([all_cases[c] for c in selected])
+        # 演示模板使用账号专属后缀，多个风控人员可独立演示同一案例。
+        templates = [all_cases[c] for c in dict.fromkeys(selected)]
+        for template in templates:
+            template.application_id += "-" + user.user_id[:12].upper()
+        app_ids = await accept(templates, user, db)
         return {"accepted": len(app_ids), "cases": selected, "application_ids": app_ids}
 
-    batch_id = uuid4().hex[:6]
+    batch_id = uuid4().hex[:12].upper()
     batch = []
     for i in range(times):
         for c in selected:
             batch.append(_variant(all_cases[c], f"{batch_id}-{i:04d}"))
-    app_ids = await pipeline.submit_many(batch)
+    app_ids = await accept(batch, user, db)
     return {"accepted": len(app_ids), "cases": selected, "times": times,
             "application_ids": app_ids}
 
@@ -271,7 +331,7 @@ def _variant(template: LoanApplication, uid: str) -> LoanApplication:
 
 
 @app.get("/api/v1/stats")
-async def stats() -> dict:
+async def stats(user: Principal = Depends(require("stats"))) -> dict:
     """流水线运行统计：吞吐、耗时分位、在途/排队数。"""
     return await pipeline.stats()
 

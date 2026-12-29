@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 信贷风控系统</title>
+  <link rel="stylesheet" href="/frontend/style.css">
+</head>
+<body class="login-page">
+  <main class="panel login-card">
+    <svg width="36" height="40" viewBox="0 0 36 40" fill="none" aria-hidden="true">
+      <path d="M18 2 33 8v11c0 8-6 14-15 19C9 33 3 27 3 19V8Z" stroke="currentColor" stroke-width="2.5"/>
+      <path d="m10 19 5 5 11-11" stroke="currentColor" stroke-width="3"/>
+    </svg>
+    <h1>登录信贷风控系统</h1>
+    <p class="hint">请使用管理员分配的工作台账号。</p>
+    <form id="loginForm" class="security-form" method="post">
+      <label>用户名<input name="username" autocomplete="username" required maxlength="64" autofocus></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <button class="primary-btn" type="submit">登录</button>
+      <p id="loginMessage" class="feedback" role="alert"></p>
+    </form>
+  </main>
+  <script src="/frontend/auth.js"></script>
+</body>
+</html>

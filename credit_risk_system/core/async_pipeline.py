@@ -4,7 +4,7 @@
   1. submit()  受理申请，立即返回，后台asyncio.Task异步处理（幂等：重复提交返回已受理）；
   2. 并发控制  ASYNC_MAX_APPLICATIONS 信号量限制同时处理的申请数，超限排队；
   3. 超时熔断  单申请流程超过 PIPELINE_TIMEOUT_SECONDS 标记TIMEOUT；
-  4. 进度/事件 每完成一个环节更新stage，事件通过per-application队列推送（SSE消费）；
+  4. 进度/事件 每完成一个环节更新stage，事件通过独立订阅队列推送（SSE消费）；
   5. 统计指标  提交/完成/失败/超时计数、平均与P99耗时（供监控与压测）。
 
 典型用法：
@@ -40,6 +40,7 @@ _MAX_TRACKED = 10_000
 @dataclass
 class _Record:
     application: LoanApplication
+    owner_id: str
     status: ApplicationStatus = ApplicationStatus.SUBMITTED
     stage: str = "START"
     started_at: float = field(default_factory=time.perf_counter)
@@ -48,7 +49,8 @@ class _Record:
     final_decision: Optional[FinalDecision] = None
     audit_events: List[dict] = field(default_factory=list)
     error: str = ""
-    events: "asyncio.Queue[dict]" = field(default_factory=lambda: asyncio.Queue(maxsize=500))
+    events: list[dict] = field(default_factory=list)
+    subscribers: set[asyncio.Queue] = field(default_factory=set)
 
 
 class AsyncRiskPipeline:
@@ -69,52 +71,49 @@ class AsyncRiskPipeline:
     # ----------------------------------------------------------
     # 受理
     # ----------------------------------------------------------
-    async def submit(self, application: LoanApplication) -> str:
-        """受理申请（幂等）。已受理的申请单号返回原单，不重复建任务。"""
+    async def submit(self, application: LoanApplication, *, owner_id: str = "") -> str:
+        """同一提交者重复提交只返回原单。空 owner_id 专供本地 CLI。"""
         app_id = application.application_id
         async with self._lock:
             existing = self._records.get(app_id)
-            if existing is not None and existing.status in (
-                    ApplicationStatus.SUBMITTED, ApplicationStatus.PROCESSING):
-                existing.status = ApplicationStatus.DUPLICATE  # 标记重复受理（进度不变）
+            if existing is not None:
+                if existing.owner_id != owner_id:
+                    raise PermissionError("申请单号不可用")
                 return app_id
-            if existing is not None and existing.status is ApplicationStatus.DUPLICATE:
-                return app_id
-            record = _Record(application=application)
-            self._records[app_id] = record
-            self._stats.submitted += 1
-        task = asyncio.create_task(
-            self._process(app_id), name=f"risk-pipeline-{app_id}")
-        self._tasks[app_id] = task
-        await self._emit(app_id, {"event": "submitted", "application_id": app_id})
-        logger.info("申请单已受理: %s（当前在途 %d）", app_id, self._stats.submitted)
-        return app_id
+            return await self._start(application, owner_id)
 
-    async def submit_many(self, applications: List[LoanApplication]) -> List[str]:
-        """批量受理（并发提交）。"""
-        return [await self.submit(app) for app in applications]
+    async def submit_many(self, applications: List[LoanApplication], *, owner_id: str) -> List[str]:
+        return [await self.submit(app, owner_id=owner_id) for app in applications]
 
-    async def resubmit(self, application: LoanApplication) -> str:
-        """补件后重新受理：以原申请单号强制开启新一轮处理（覆盖旧终态记录）。
-
-        用于补件闭环——原申请SUPPLEMENT终态后，用户补齐资料，
-        由RAGAgent调用本方法重新跑完整流程（原审计记录在MinIO/output留痕中保留）。
-        """
+    async def _start(self, application: LoanApplication, owner_id: str) -> str:
+        """调用方已持锁，建立记录和任务后再释放。"""
         app_id = application.application_id
-        async with self._lock:
-            record = _Record(application=application)
-            self._records[app_id] = record
-            self._stats.submitted += 1
-        task = asyncio.create_task(
-            self._process(app_id), name=f"risk-pipeline-resubmit-{app_id}")
-        self._tasks[app_id] = task
+        self._records[app_id] = _Record(application=application, owner_id=owner_id)
+        self._stats.submitted += 1
+        self._tasks[app_id] = asyncio.create_task(self._process(app_id), name=f"risk-pipeline-{app_id}")
         await self._emit(app_id, {"event": "submitted", "application_id": app_id})
-        logger.info("申请单重新受理（补件）: %s", app_id)
+        logger.info("申请单已受理: %s owner=%s", app_id, owner_id)
         return app_id
 
-    def get_application(self, application_id: str) -> Optional[LoanApplication]:
-        """获取已受理申请单的原始数据（供补件/查询使用）。"""
+    async def resubmit(self, application: LoanApplication, *, owner_id: str) -> bool:
+        """补件必须在锁内复核归属和终态，避免并发确认重复受理。"""
+        async with self._lock:
+            old = self._visible(application.application_id, owner_id)
+            if (not old or old.status != ApplicationStatus.COMPLETED
+                    or not old.final_decision or old.final_decision.decision.value != "SUPPLEMENT"):
+                return False
+            await self._start(application, old.owner_id)
+            return True
+
+    def _visible(self, application_id: str, owner_id: str | None) -> Optional[_Record]:
         record = self._records.get(application_id)
+        # None 仅用于明确授予全量读取权限的调用者。
+        if record is not None and (owner_id is None or record.owner_id == owner_id):
+            return record
+        return None
+
+    def get_application(self, application_id: str, *, owner_id: str) -> Optional[LoanApplication]:
+        record = self._visible(application_id, owner_id)
         return record.application if record is not None else None
 
     # ----------------------------------------------------------
@@ -175,10 +174,10 @@ class AsyncRiskPipeline:
     # ----------------------------------------------------------
     # 查询
     # ----------------------------------------------------------
-    async def get_status(self, application_id: str) -> Optional[StatusPayload]:
+    async def get_status(self, application_id: str, *, owner_id: str | None = "") -> Optional[StatusPayload]:
         """查询申请处理状态（进度+最终决策），载荷结构见StatusPayload。"""
         async with self._lock:
-            record = self._records.get(application_id)
+            record = self._visible(application_id, owner_id)
             if record is None:
                 return None
             info: StatusPayload = {
@@ -194,26 +193,34 @@ class AsyncRiskPipeline:
                 info["audit_events"] = list(record.audit_events)
             return info
 
-    async def wait(self, application_id: str, timeout: Optional[float] = None) -> Optional[FinalDecision]:
+    async def wait(self, application_id: str, timeout: Optional[float] = None,
+                   *, owner_id: str = "") -> Optional[FinalDecision]:
         """等待申请处理完成，返回最终决策（未受理返回None）。"""
+        record = self._visible(application_id, owner_id)
+        if record is None:
+            return None
         task = self._tasks.get(application_id)
         if task is None:
-            record = self._records.get(application_id)
-            return record.final_decision if record else None
+            return record.final_decision
         try:
-            return await asyncio.wait_for(task, timeout=timeout)
+            return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
         except (asyncio.TimeoutError, asyncio.CancelledError):
-            record = self._records.get(application_id)
-            return record.final_decision if record else None
+            return record.final_decision
 
-    def subscribe_events(self, application_id: str) -> Optional["asyncio.Queue[dict]"]:
-        """订阅申请处理事件流（SSE等实时推送消费）。"""
-        record = self._records.get(application_id)
-        return record.events if record is not None else None
+    def subscribe_events(self, application_id: str, *, owner_id: str | None):
+        """独立重放和订阅，避免多位获授权的读者争抢终态消息。"""
+        record = self._visible(application_id, owner_id)
+        if record is None:
+            return None
+        queue = asyncio.Queue()
+        for event in record.events:
+            queue.put_nowait(event)
+        record.subscribers.add(queue)
+        return queue, lambda: record.subscribers.discard(queue)
 
-    def record_ids(self) -> List[str]:
-        """已受理申请单号列表（按受理顺序）。"""
-        return list(self._records.keys())
+    def record_ids(self, *, owner_id: str | None) -> List[str]:
+        return [key for key, record in self._records.items()
+                if owner_id is None or record.owner_id == owner_id]
 
     async def stats(self) -> dict:
         """流水线运行统计。"""
@@ -284,10 +291,9 @@ class AsyncRiskPipeline:
         if record is None:
             return
         event.setdefault("ts", time.time())
-        try:
-            record.events.put_nowait(event)
-        except asyncio.QueueFull:
-            pass  # 消费过慢时丢弃事件，避免阻塞流水线
+        record.events.append(event)
+        for queue in record.subscribers:
+            queue.put_nowait(event)
 
     def _maybe_evict(self) -> None:
         """超过跟踪上限后清理最旧的终态记录。"""

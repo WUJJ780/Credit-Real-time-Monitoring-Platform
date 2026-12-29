@@ -14,14 +14,14 @@ function newSessionId() {
     : "s-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 }
 function getSessionId() {
-  let sid = localStorage.getItem("rag_session_id");
+  let sid = localStorage.getItem("rag_session_" + Auth.user.id);
   if (!sid) {
     sid = newSessionId();
-    localStorage.setItem("rag_session_id", sid);
+    localStorage.setItem("rag_session_" + Auth.user.id, sid);
   }
   return sid;
 }
-let SESSION_ID = getSessionId();
+let SESSION_ID;
 
 // ---------------- 轻量 Markdown 渲染 ----------------
 function esc(s) {
@@ -133,7 +133,7 @@ async function sendMessage(text) {
   showTyping(true);
   $("#sendBtn").disabled = true;
   try {
-    const r = await fetch("/api/v1/chat", {
+    const r = await Auth.request("/api/v1/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ session_id: SESSION_ID, message: text }),
@@ -156,7 +156,7 @@ async function sendMessage(text) {
 // ---------------- 会话管理 ----------------
 async function restoreHistory() {
   try {
-    const r = await fetch(`/api/v1/chat/history/${encodeURIComponent(SESSION_ID)}`);
+    const r = await Auth.request(`/api/v1/chat/history/${encodeURIComponent(SESSION_ID)}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
     if (data.history && data.history.length) {
@@ -175,7 +175,7 @@ async function restoreHistory() {
 
 function startNewSession() {
   SESSION_ID = newSessionId();
-  localStorage.setItem("rag_session_id", SESSION_ID);
+  localStorage.setItem("rag_session_" + Auth.user.id, SESSION_ID);
   $("#chatLog").innerHTML = "";
   renderSuggestions([]);
   renderHint(null);
@@ -191,6 +191,7 @@ function autoResize() {
 
 // ---------------- 初始化 ----------------
 async function init() {
+  SESSION_ID = getSessionId();
   $("#sendBtn").addEventListener("click", () => sendMessage($("#chatInput").value));
   $("#newSessionBtn").addEventListener("click", startNewSession);
   $("#chatInput").addEventListener("keydown", (e) => {
@@ -206,4 +207,4 @@ async function init() {
   if (!restored) sendMessage("你好");
 }
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("credit-ready", init);

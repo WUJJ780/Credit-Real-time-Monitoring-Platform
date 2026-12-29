@@ -31,3 +31,8 @@ Credit_risk_control/
 .idea/
 .vscode/
 *.iml
+
+# 认证密钥与会话库（自定义 AUTH_DIR 时也排除）
+signing.key
+signing.key.new
+auth.sqlite3*

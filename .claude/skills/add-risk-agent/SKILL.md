@@ -5,15 +5,14 @@ description: 在信贷风控系统中新增一个风控岗位Agent（如催收�
 
 # 新增风控岗位 Agent
 
-本项目是多 Agent 信贷风控流水线，新增 Agent 有**固定的登记约定**（单一事实源原则），
-必须按顺序完成以下 6 步，缺一步都会导致运行时报错或审计缺失。
+先阅读[开发指引](../../../AGENTS.md)和[岗位设计卡](../../../docs/agent-standard.md)。新增岗位或改变路由属于 L3。核对[人类批准](../../../docs/human-approval.md)的输入证据、工具权限、路由、保守结果和验收案例。未确认部分只做影响分析。
 
-## 背景约定（先确认）
+## 背景约定
 
-- 三层兜底：每个 Agent 的决策按「LLM推理 → 规则引擎 → 默认兜底」执行，任一成功即返回
-- 安全原则：**宁可转人工，不可误放行**——默认兜底必须保守（转人工/拒绝）
-- 双图并存：同步图（CLI/测试）+ 异步图（高并发流水线）必须**同时注册**
-- 单一事实源：结构化输出在 `agents/resume/state.py`，提示词在 `agents/resume/prompts.py`
+- 普通岗位先采集证据，再尝试模型、规则、默认策略。单独处理采集失败，并检查模型成功后强制约束能否生效。
+- 不得新增关键证据缺失时自动放行的路径。核实最终裁决，不能仅依赖中间的警告。
+- 同步与异步图共用路由，均需登记。结构化输出和提示词分别集中在 `agents/resume/state.py` 与 `agents/resume/prompts.py`。
+- 以下代码片段说明登记位置，省略了导入和业务实现，不能直接运行。
 
 ## 步骤
 
@@ -22,11 +21,11 @@ description: 在信贷风控系统中新增一个风控岗位Agent（如催收�
 - 继承 `AgentResult` 定义新输出模型（如 `CollectionResult`）
 - docstring 必须写明：**作用 / 生产者 / 消费者**（谁产生、谁消费、在流程中的角色）
 - 枚举值若需新增（如催收策略枚举），加在该文件「通用枚举」区
-- 兼容层 `models/risk.py` 无需改动（惰性 re-export 自动可见）
+- 优先从状态定义导入。若需兼容旧导入方式，验证 `models/risk.py` 的惰性转发与导出清单
 
 ### 2. 实现 Agent 类 —— `credit_risk_system/agents/<name>_agent.py`
 
-继承 `BaseAgent`，**只实现 3 个方法**（`build_prompt` 有默认实现，从提示词库按 name 自动取）：
+继承 `BaseAgent`，实现以下三个核心方法。`build_prompt` 有默认实现，从提示词库按名称获取内容。
 
 ```python
 class CollectionAgent(BaseAgent):
@@ -55,13 +54,13 @@ class CollectionAgent(BaseAgent):
 
 - 用声明式 `Rule(name, category, description, condition, score, message, severity)` 定义规则
 - 条件用构造器：`between/ge/lt/eq/is_false/contains_keyword`（参考现有规则集）
-- `severity` 语义：`VIOLATION`=硬性（拒绝/否决）、`WARNING`=提示（转人工/整改）
+- `severity` 描述规则等级。逐项检查岗位如何消费命中结果、路由和 `finalize` 如何处理，不能假设标记警告就会自动转人工
 - 新建 `build_<stage>_rules()` 并在 `_BUILDERS` 注册
 - 如涉及新阈值，**先加到 `config/risk_strategy.py`**，规则与提示词都引用它
 
 ### 5. 双图注册节点与路由 —— `credit_risk_system/core/orchestrator.py`
 
-**两张图都要注册**（`_build_graph` 同步 + `_build_agraph` 异步），节点执行器模板：
+先在 `__init__` 实例化岗位，分别实现同步和异步执行器，再在 `_build_graph` 与 `_build_agraph` 注册各自节点。以下是对应位置的片段。
 
 ```python
 # 同步图
@@ -77,15 +76,17 @@ async def _arun_collection(self, ctx):        # 异步节点调 arun()
 - 条件路由函数加 `@staticmethod _route_after_xxx(state)`
 - 若新环节有输出，在 `PipelineContext` 增加对应字段（`state.py`）
 
-### 6. 验证（全部通过才算完成）
+### 6. 验证并交接
+
+在隔离虚拟环境按[测试矩阵](../../../docs/testing-standard.md)运行，逐项比对新岗位、跳过路径、异常、降级、审计和最终决定。
 
 ```bash
-.venv/Scripts/python.exe main.py                 # 5 案例决策与 README 预期一致
-.venv/Scripts/python.exe main.py --concurrent    # 异步路径同样通过
-.venv/Scripts/python.exe server.py               # 服务启动无报错
-# 可选：压测
-.venv/Scripts/python.exe scripts/load_test.py --concurrency 50 --requests 100
+python -m unittest discover -s tests -v
+python main.py
+python main.py --concurrent
 ```
+
+涉及 API 时按[认证手册](../../../docs/authentication.md)在隔离环境准备账号并启动服务。需要压测时遵循 [README](../../../README.md) 的授权环境和短期令牌前提。用[验收表](../../../docs/templates/ai-acceptance.md)让维护者独立定位入口，修改一个测试条件并核对结果。
 
 ## 常见坑
 

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>账号与安全 · 信贷风控系统</title>
+  <link rel="stylesheet" href="/frontend/style.css">
+</head>
+<body class="app-shell auth-pending">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-area">
+    <header class="app-header" id="appHeader"></header>
+    <div class="account-wrap">
+      <h1>账号与安全</h1>
+      <section class="panel">
+        <h2>登录会话</h2>
+        <p class="hint">每次登录都会创建独立会话。撤销后，该会话需要重新登录。</p>
+        <div id="sessions"></div>
+        <button id="signOutAll" class="badge btn-plain">退出所有设备</button>
+      </section>
+      <section class="panel">
+        <h2>修改密码</h2>
+        <p class="hint">新密码需为 12～128 位。修改后，所有设备都需要重新登录。</p>
+        <form id="changePassword" class="security-form" method="post">
+          <label>当前密码<input name="old_password" type="password" autocomplete="current-password" required maxlength="128"></label>
+          <label>新密码<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+          <button class="primary-btn">修改密码</button>
+          <p class="feedback" role="status"></p>
+        </form>
+      </section>
+      <section class="panel" data-require="users">
+        <h2>账号管理</h2>
+        <p class="hint">修改角色或停用账号会让该用户的所有会话立即失效。</p>
+        <div id="users"></div>
+        <h2>创建账号</h2>
+        <form id="createUser" class="security-form" method="post">
+          <label>用户名<input name="username" required minlength="3" maxlength="64" autocomplete="off"></label>
+          <label>初始密码<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+          <label>角色<select id="roles" name="role">
+            <option value="applicant">申请人</option><option value="analyst">风控人员</option>
+            <option value="auditor">只读审计员</option><option value="admin">管理员</option>
+          </select></label>
+          <button class="primary-btn">创建账号</button>
+          <p class="feedback" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </main>
+  <script src="/frontend/auth.js"></script>
+  <script src="/frontend/nav.js"></script>
+  <script src="/frontend/account.js"></script>
+</body>
+</html>

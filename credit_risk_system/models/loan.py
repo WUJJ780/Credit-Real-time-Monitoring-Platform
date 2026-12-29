@@ -157,7 +157,7 @@ class LoanApplication(BaseModel):
     """进件申请（业务接入层进入风控中台的主数据）。"""
     model_config = ConfigDict(extra="ignore")
 
-    application_id: str = Field(description="申请单号")
+    application_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$", description="申请单号")
     channel: Channel = Field(description="进件渠道")
     apply_time: datetime = Field(default_factory=datetime.now, description="申请时间")
     applicant: Applicant = Field(description="申请人信息")
