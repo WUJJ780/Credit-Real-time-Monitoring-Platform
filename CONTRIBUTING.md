@@ -1,6 +1,6 @@
 # 贡献指南 · 从需求到人类验收
 
-这里是开发人员、审查者和 AI 的共同入口。工程规范 V1.0 适用于新增与修改的内容。旧代码与规范有差距时，记录差距及影响，避免把单项需求扩展成全库整改。
+这里是开发人员、审查者和 AI 的共同入口。工程规范 V1.1 适用于新增与修改的内容。旧代码与规范有差距时，记录差距及影响，避免把单项需求扩展成全库整改。
 
 **首次接手**先看[系统架构](docs/architecture.md)，再按[本机启动手册](docs/authentication.md)创建隔离的演示环境。只改文档时无需初始化账号。AI 从 [AGENTS.md](AGENTS.md) 开始。
 
@@ -29,13 +29,19 @@
 
 ## 本地开发起点
 
-从实际仓库根目录运行。Windows PowerShell 示例使用独立解释器，避免依赖终端激活状态。
+提交代码前请按[质量检查指南](docs/quality-gates.md)启用 pre-commit。开发依赖包含运行依赖。
+
+从实际仓库根目录运行。Windows PowerShell 示例只修改当前终端的解释器搜索路径。
 
 ```powershell
 git status --short --branch
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+$env:Path = "$PWD\.venv\Scripts;$env:Path"
+python -m pip install -r requirements-dev.txt
+python -m pip check
+python -m pre_commit install
+python -m pre_commit run --all-files
+python -m unittest discover -s tests -v
 ```
 
 已有虚拟环境可以复用。在 Linux 或 macOS 上使用 `python3.12 -m venv .venv` 和 `.venv/bin/python`。首次调试风控请确认本地配置不连接真实数据源或付费模型。压测只在已获授权的环境执行。
@@ -45,4 +51,4 @@ py -3.12 -m venv .venv
 - **必须、禁止** 表示验收条件。**建议** 表示默认做法，可在评审中说明替代方案。**目标、候选、规划** 表示需要评估的方向，不能据此安装工具或改变项目。
 - 运行行为以目标提交的代码和可复现实验为依据。设计意图查已批准的决策记录。发生冲突时写明两者差异，保留现有授权边界，按实际影响分级解决。
 - 业务参数以[策略配置](credit_risk_system/config/risk_strategy.py)为准。工作流说明引用对应专题，避免复制容易过期的阈值和权限表。修改规范时检查引用、示例、负责人及验收方式。
-- 本版采用文档和人工审查。Ruff、MyPy、pre-commit、自动 CI 检查与分支保护属于后续单独评审项。手工验收不得标成已由工具强制执行。
+- 第四阶段将 Ruff、MyPy、pre-commit 和 GitHub Actions 接入提交流程。存量问题、合并条件、单人开发保护方式与运行证据见[质量检查指南](docs/quality-gates.md)。人类验收结论须单独记录。
