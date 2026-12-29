@@ -1,5 +1,9 @@
 # 账号、权限与会话管理
 
+[贡献指南](../CONTRIBUTING.md) · [安全规范](security-standard.md) · [接口规范](api-standard.md) · [测试矩阵](testing-standard.md) · [发布与恢复](deployment-standard.md)
+
+本页记录当前认证实现与运维命令。拟更改角色范围、身份协议或令牌生命周期时，先核对[人工确认要求](human-approval.md)与已批准范围。
+
 工作台使用本地账号和服务端会话。首次使用先创建管理员，随后登录网页，在右上角点用户名进入「账号与安全」。系统没有内置账号、通用密码或公开注册接口。
 
 ## Windows 11 快速启动

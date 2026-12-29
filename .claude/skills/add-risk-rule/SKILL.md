@@ -5,22 +5,11 @@ description: 在规则引擎中新增一条声明式风控规则（准入/反欺
 
 # 新增风控规则
 
-规则引擎（`credit_risk_system/core/rule_engine.py`）是**银行级可解释决策的核心**：
-所有规则声明式定义，命中即带 score/severity，决策留痕可追溯。
+先对照[岗位规范](../../../docs/agent-standard.md)核实业务口径。新增或改变审批判断、阈值与风险分属于 L3。按[人工确认](../../../docs/human-approval.md)记录对照样本和获批范围后实施。
 
 ## 规则结构
 
-```python
-Rule(
-    name="多头借贷",                # 规则名（出现在理由链/审计/前端标签）
-    category="multiloan",          # 模块分类（用于评分封顶聚合）
-    description="借贷平台数超阈值",  # 说明（合规提示词会展示）
-    condition=lambda f: _num("multi_platforms")(f) >= 5,  # 条件：facts -> bool
-    score=8,                       # 命中加分（静态值或 callable(facts) 动态分）
-    message="多头借贷平台数异常",    # 命中提示
-    severity="WARNING",            # VIOLATION=硬性 / WARNING=提示
-)
-```
+在 [rule_engine.py](../../../credit_risk_system/core/rule_engine.py) 的对应构造函数登记 `Rule`。名称承载业务含义，分类用于聚合，说明和消息用于展示，条件读取已核实的事实，分值可为固定值或函数，严重度需沿消费链验证。以已有的“多头借贷”为例，命中边界取 `rs.MULTILOAN_RULES[-1][0]`，分值取按门槛降序排列的第一项匹配档。禁止复制一份阈值到调用端。
 
 ## 步骤
 
@@ -35,7 +24,7 @@ similar_fraud`；信用 `has_report history_years overdue_m1..m3 overdue_total u
 query_3m credit_cards dti free_cash_flow credit_score grade`；审批 `fraud_score fraud_level
 composite_risk suggested_max`；合规 `annual_rate decision audit_count`。
 
-**新规则需要的键不存在时**：先在对应 Agent 的 `collect_evidence` 或 `_facts(extra=...)` 中补齐，
+新规则需要的键不存在时，先在对应 Agent 的 `collect_evidence` 或 `_facts(ctx, evidence, **extra)` 中补齐，
 再写规则。
 
 ### 2. 条件构造器（必须用，不要裸写 lambda 读 dict）
@@ -50,35 +39,41 @@ composite_risk suggested_max`；合规 `annual_rate decision audit_count`。
 规则涉及的数字阈值**先加 `config/risk_strategy.py`**（如 `rs.MY_NEW_THRESHOLD`），
 规则、提示词、策略文档统一引用——不要硬编码。
 
-### 4. severity 语义（风控安全底线）
+### 4. 检查等级与最终后果
 
-- `VIOLATION`：硬性规则，命中即拒绝/否决（准入拒绝、黑名单、合规一票否决）
-- `WARNING`：提示规则，命中转人工复核或整改提示
-- 拿不准选 `WARNING` 转人工——**宁可转人工，不可误放行**
+`VIOLATION` 表示严重违规，`WARNING` 表示警告。引擎提供命中记录，具体结果由岗位、路由和中台共同决定。明确验证拒绝、补件或转人工的目标结果。不得依据一个等级推断最终审批，更不能在关键证据缺失时新增自动通过路径。
 
-### 5. 单测验证（不需要起服务）
+### 5. 用单元测试核对规则边界
+
+以下片段在仓库根目录执行，无需服务。它核对现有规则的每个分档与最小阈值下方的行为。修改策略时还需独立核对配置值与批准的业务样本，避免测试和实现同时改错。
 
 ```python
+from credit_risk_system.config import risk_strategy as rs
 from credit_risk_system.core.rule_engine import get_rule_engine
-engine = get_rule_engine("antifraud")   # 对应规则集
-facts = {"multi_platforms": 9, "query_7d": 3, ...}
-triggered = engine.triggered(facts)
-assert any(r.rule.name == "多头借贷" for r in triggered)
+
+engine = get_rule_engine("antifraud")
+
+
+def multiloan_score(platforms: int) -> float | None:
+    facts = {"multi_platforms": platforms, "first_seen_days": 365}
+    hits = [r for r in engine.triggered(facts) if r.rule.name == "多头借贷"]
+    assert len(hits) <= 1
+    return hits[0].rule.score_of(facts) if hits else None
+
+
+for threshold, points in rs.MULTILOAN_RULES:
+    assert multiloan_score(threshold) == points
+assert multiloan_score(rs.MULTILOAN_RULES[-1][0] - 1) is None
 ```
 
-### 6. 全量回归
+### 6. 回归与复核
 
-```bash
-.venv/Scripts/python.exe main.py          # 5 案例决策对照 README 预期表
-.venv/Scripts/python.exe main.py --concurrent
-```
+按[测试矩阵](../../../docs/testing-standard.md)增加边界前后、缺失、异常和叠加样本，对比同步与异步图的五个演示结果及实际影响。记录证据来源、命中分值、审批结果和审计。按[可维护性要求](../../../docs/human-maintainability.md)说明下一次改动的唯一配置入口。
 
 ## 常见坑
 
-- 条件读不存在的键：`_num(key)` 对缺失键返回 0、`eq` 返回 False——静默不命中，
-  务必先确认 facts 键存在（第 1 步）
-- 动态分用 `lambda f: float(f.get("xx") or 0)`（参考「多头借贷」规则），
-  不要直接引用可变全局变量
+- 缺失键可能产生意外命中或漏判。`_num(key)` 将缺失值转为零，`is_false` 也会把缺失当作假。务必先验证所需事实
+- 对计分必需的事实先校验存在性和类型，区分零值与缺失。分档互斥和叠加封顶应独立验证
 - 规则名与提示词/审计展示直接关联，起名用业务语言（如「设备ROOT/越狱」而非「rule_01」）
 - 合规类规则（利率/用途/授权）新增后，同步检查 `resume/prompts.py` 合规提示词里的规则清单
   （`_compliance_rule_list()` 是动态注入的，规则名会自动出现）
