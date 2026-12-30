@@ -10,6 +10,7 @@
 信号量按「事件循环」惰性创建并缓存：同一进程内不同事件循环
 （如uvicorn reload重启）各自持有独立信号量，避免跨循环绑定错误。
 """
+
 import asyncio
 from typing import Any, Callable, Dict, Optional, Tuple
 

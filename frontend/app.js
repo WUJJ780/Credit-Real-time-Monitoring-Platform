@@ -82,7 +82,7 @@ async function refreshStats() {
     $("#kpiGrid").innerHTML = tiles.map(([label, value, unit]) => `
       <div class="kpi">
         <div class="label">${label}</div>
-        <div class="value">${value}<small>${unit ? " " + unit : ""}</small></div>
+        <div class="value">${esc(value)}<small>${unit ? " " + unit : ""}</small></div>
       </div>`).join("");
   } catch { /* 忽略瞬时网络错误，下一轮重试 */ }
 }
@@ -153,7 +153,7 @@ function renderDist(list) {
   let total = 0;
   for (const app of list) {
     const d = app.final_decision?.decision;
-    if (d in counts) { counts[d] += 1; total += 1; }
+    if (Object.hasOwn(counts, d)) { counts[d] += 1; total += 1; }
   }
   $("#distTotal").textContent = total ? `（终态 ${total} 笔）` : "";
   const max = Math.max(1, ...Object.values(counts));
@@ -217,10 +217,10 @@ function cardHTML(app, withDetail) {
   let banner = "";
   if (final && dmeta) {
     const metaParts = [];
-    if (final.final_amount != null) metaParts.push(`额度 ${fmtMoney(final.final_amount)}`);
-    if (final.final_rate != null) metaParts.push(`年化 ${final.final_rate}%`);
-    if (final.term_months != null) metaParts.push(`期限 ${final.term_months} 月`);
-    if (final.fraud_score != null) metaParts.push(`🛡 反欺诈分 ${final.fraud_score}`);
+    if (final.final_amount != null) metaParts.push(`额度 ${esc(fmtMoney(final.final_amount))}`);
+    if (final.final_rate != null) metaParts.push(`年化 ${esc(final.final_rate)}%`);
+    if (final.term_months != null) metaParts.push(`期限 ${esc(final.term_months)} 月`);
+    if (final.fraud_score != null) metaParts.push(`🛡 反欺诈分 ${esc(final.fraud_score)}`);
     if (final.fraud_tags?.length) {
       metaParts.push(`⚠ 反欺诈信号：${final.fraud_tags.map(esc).join("、")}`);
     }
@@ -232,7 +232,7 @@ function cardHTML(app, withDetail) {
       </div>`;
   } else if (app.status === "FAILED" || app.status === "TIMEOUT") {
     banner = `<div class="decision-banner rejected">
-      <span class="headline">${st.icon} ${st.label}</span>
+      <span class="headline">${st.icon} ${esc(st.label)}</span>
       <span class="meta">${esc(app.error || "—")}</span></div>`;
   }
 
@@ -240,9 +240,9 @@ function cardHTML(app, withDetail) {
   if (withDetail && final && Auth.can("internal")) {
     const reasons = (final.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
     const chain = Object.entries(final.stage_results || {}).map(([k, v]) =>
-      `<span class="chip status-${v.toLowerCase()}">${stageName(k)}：${v}</span>`).join("");
+      `<span class="chip status-${esc(v.toLowerCase())}">${esc(stageName(k))}：${esc(v)}</span>`).join("");
     const audits = (app.audit_events || []).map((e) => `
-      <li><span class="audit-meta">${(e.ts || "").replace("T", " ").slice(0, 19)}</span><br>
+      <li><span class="audit-meta">${esc((e.ts || "").replace("T", " ").slice(0, 19))}</span><br>
           <b>${esc(e.agent)}</b> [${esc(e.layer)}] ${esc(e.message)}</li>`).join("");
     detail = `
       <div class="detail">
@@ -266,10 +266,10 @@ function cardHTML(app, withDetail) {
   return `
     <div class="app-head">
       <span class="app-id">${esc(id)}</span>
-      <span class="badge status ${st.cls}">${st.icon} ${st.label}</span>
+      <span class="badge status ${st.cls}">${st.icon} ${esc(st.label)}</span>
       ${dmeta ? `<span class="badge decision decision-${dmeta.cls}">${dmeta.icon} ${dmeta.label}</span>` : ""}
       <span class="spacer"></span>
-      <span class="app-elapsed">${fmtMs(app.elapsed_ms)}</span>
+      <span class="app-elapsed">${esc(fmtMs(app.elapsed_ms))}</span>
       <span class="expand-arrow">▼</span>
     </div>
     <div class="stages">${stagesHTML}</div>
@@ -309,7 +309,8 @@ async function watchEvents(appId) {
           liveStages.set(appId, ev.stage);
           if (appCache.has(appId)) upsertCard(JSON.parse(appCache.get(appId)));
         } else if (["completed", "failed", "timeout"].includes(ev.event)) {
-          toast(`${appId} 处理完成`);
+          const labels = { completed: "处理完成", failed: "处理失败", timeout: "处理超时" };
+          toast(`${appId} ${labels[ev.event]}`, ev.event !== "completed");
           return;
         }
       }

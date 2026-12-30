@@ -74,12 +74,13 @@ function appendMsg(role, text, ts, { scroll = true, silent = false } = {}) {
 }
 
 function appendAction(action) {
-  if (action && action.type === "navigate") {
+  // 当前助手只提供申请填写入口，禁止消息指定任意跳转地址。
+  if (action?.type === "navigate" && action.url === "/submit") {
     const el = document.createElement("div");
     el.className = "msg assistant";
     el.innerHTML = `<div class="avatar">🤖</div>
       <div class="msg-body"><div class="bubble">
-        <a class="chat-action" href="${esc(action.url)}">${esc(action.label || "前往操作")}</a>
+        <a class="chat-action" href="/submit">${esc(action.label || "前往操作")}</a>
       </div></div>`;
     $("#chatLog").appendChild(el);
     scrollToBottom();
@@ -132,6 +133,7 @@ async function sendMessage(text) {
   autoResize();
   showTyping(true);
   $("#sendBtn").disabled = true;
+  $("#newSessionBtn").disabled = true;
   try {
     const r = await Auth.request("/api/v1/chat", {
       method: "POST",
@@ -150,6 +152,7 @@ async function sendMessage(text) {
   } finally {
     showTyping(false);
     $("#sendBtn").disabled = false;
+    $("#newSessionBtn").disabled = false;
   }
 }
 
@@ -167,13 +170,14 @@ async function restoreHistory() {
       return true;
     }
   } catch {
-    appendMsg("assistant", "⚠️ 无法恢复历史会话（服务未连接），将开始新对话。", Date.now() / 1000);
+    appendMsg("assistant", "⚠️ 无法恢复历史会话，请稍后刷新重试或手动开始新对话。", Date.now() / 1000);
     return true;   // 服务异常时不再重复打招呼
   }
   return false;
 }
 
 function startNewSession() {
+  if ($("#sendBtn").disabled) return;
   SESSION_ID = newSessionId();
   localStorage.setItem("rag_session_" + Auth.user.id, SESSION_ID);
   $("#chatLog").innerHTML = "";

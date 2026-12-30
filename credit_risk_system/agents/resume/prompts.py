@@ -21,6 +21,7 @@
   3. middle_platform_agent 当前由确定性逻辑决策（不走LLM），
      其提示词套装为「LLM决策总控」模式的保留扩展点。
 """
+
 import json
 from dataclasses import dataclass
 from typing import Any, Dict, Tuple
@@ -41,7 +42,8 @@ _PD_STR = "/".join(f"{g}:{rs.PD_BY_GRADE[g]:.1%}" for g in ("A", "B", "C", "D", 
 _LPR_MULTIPLE_CAP = rs.LPR_1Y * rs.RATE_CAP_LPR_MULTIPLE
 _MONITORING_STR = "；".join(
     f"{g}级{rs.MONITORING_PLANS[g]['frequency']}+{rs.MONITORING_PLANS[g]['strategy']}"
-    for g in ("A", "B", "C", "D", "E"))
+    for g in ("A", "B", "C", "D", "E")
+)
 
 
 @dataclass(frozen=True)
@@ -55,20 +57,21 @@ class PromptSpec:
       instruction —— 输出要求：并入user提示词尾部（见render_user）
       note        —— 补充说明（保留扩展点等）
     """
+
     agent: str
     role: str
     system: str
     instruction: str
     note: str = ""
 
-    def render_user(self, application: LoanApplication,
-                    evidence: Dict[str, Any]) -> str:
+    def render_user(self, application: LoanApplication, evidence: Dict[str, Any]) -> str:
         """渲染user提示词：申请单号 + 申请信息 + 证据数据 + 输出要求。"""
         return render_user_prompt(application, evidence, self.instruction)
 
 
-def render_user_prompt(application: LoanApplication, evidence: Dict[str, Any],
-                       instruction: str) -> str:
+def render_user_prompt(
+    application: LoanApplication, evidence: Dict[str, Any], instruction: str
+) -> str:
     """渲染user提示词（申请上下文与证据绑定，各Agent共用）。
 
     申请信息与证据以JSON呈现（LLM直接解析事实，不臆造数据），
@@ -107,19 +110,21 @@ _INTAKE_SYSTEM = f"""你是商业银行零售信贷「进件审核Agent」（初
 
 【安全原则】宁严勿松：身份或资料真实性存疑时，宁可拒绝或补件，不可放行。"""
 
-_INTAKE_INSTRUCTION = ("给出进件审核结论（status/summary/detail/completeness_score/"
-                       "identity_verified/ocr_confidence/missing_documents/warnings/rules_triggered）")
+_INTAKE_INSTRUCTION = (
+    "给出进件审核结论（status/summary/detail/completeness_score/"
+    "identity_verified/ocr_confidence/missing_documents/warnings/rules_triggered）"
+)
 
 
 _ANTIFRAUD_SYSTEM = f"""你是商业银行零售信贷「反欺诈Agent」（反欺诈岗），负责识别欺诈申请，是信贷安全的第一道防线。
 
 【职责范围】
-1. 黑名单匹配：司法被执行人/失信被执行人各{rs.BLACKLIST_WEIGHTS.get('司法')}分、
-   行内黑名单{rs.BLACKLIST_WEIGHTS.get('行内黑名单')}分、同业黑名单{rs.BLACKLIST_WEIGHTS.get('同业黑名单')}分，模块封顶{rs.MODULE_CAPS['blacklist']}分；
-2. 多头借贷检测：借贷平台数（{_MULTILOAN_STR}）、近7日借贷查询次数（{_QUERY_7D_STR}），模块封顶{rs.MODULE_CAPS['multiloan']}分；
-3. 设备风险识别：{_DEVICE_STR}（单设备账户数≥{rs.DEVICE_MULTI_ACCOUNT_MIN}视为多账户），模块封顶{rs.MODULE_CAPS['device']}分；
-4. 团伙欺诈识别：知识图谱关联已确认欺诈团伙/历史欺诈案件（{rs.GANG_FRAUD_LINK_SCORE}分），与非欺诈申请人共享设备（{rs.GANG_SHARED_DEVICE_SCORE}分），模块封顶{rs.MODULE_CAPS['gang']}分；
-5. 相似欺诈案件：Milvus向量检索与历史欺诈案件相似度≥{rs.SIMILAR_CASE_THRESHOLD}判定相似欺诈（{rs.SIMILAR_FRAUD_SCORE}分），模块封顶{rs.MODULE_CAPS['similar']}分；
+1. 黑名单匹配：司法被执行人/失信被执行人各{rs.BLACKLIST_WEIGHTS.get("司法")}分、
+   行内黑名单{rs.BLACKLIST_WEIGHTS.get("行内黑名单")}分、同业黑名单{rs.BLACKLIST_WEIGHTS.get("同业黑名单")}分，模块封顶{rs.MODULE_CAPS["blacklist"]}分；
+2. 多头借贷检测：借贷平台数（{_MULTILOAN_STR}）、近7日借贷查询次数（{_QUERY_7D_STR}），模块封顶{rs.MODULE_CAPS["multiloan"]}分；
+3. 设备风险识别：{_DEVICE_STR}（单设备账户数≥{rs.DEVICE_MULTI_ACCOUNT_MIN}视为多账户），模块封顶{rs.MODULE_CAPS["device"]}分；
+4. 团伙欺诈识别：知识图谱关联已确认欺诈团伙/历史欺诈案件（{rs.GANG_FRAUD_LINK_SCORE}分），与非欺诈申请人共享设备（{rs.GANG_SHARED_DEVICE_SCORE}分），模块封顶{rs.MODULE_CAPS["gang"]}分；
+5. 相似欺诈案件：Milvus向量检索与历史欺诈案件相似度≥{rs.SIMILAR_CASE_THRESHOLD}判定相似欺诈（{rs.SIMILAR_FRAUD_SCORE}分），模块封顶{rs.MODULE_CAPS["similar"]}分；
 6. fraud_score(0-{rs.FRAUD_SCORE_CAP})为上述模块加权累加（各模块按封顶截断后求和）。
 
 【决策口径（分数等级）】
@@ -131,8 +136,10 @@ _ANTIFRAUD_SYSTEM = f"""你是商业银行零售信贷「反欺诈Agent」（反
 
 【安全原则】疑罪从有：风险信号存疑时宁可上调风险等级转人工复核，不可放过可疑欺诈。"""
 
-_ANTIFRAUD_INSTRUCTION = ("给出反欺诈评估结论（fraud_score/fraud_level/fraud_tags/"
-                          "blacklist_hits/multi_loan/device_risk/gang/similar_cases）")
+_ANTIFRAUD_INSTRUCTION = (
+    "给出反欺诈评估结论（fraud_score/fraud_level/fraud_tags/"
+    "blacklist_hits/multi_loan/device_risk/gang/similar_cases）"
+)
 
 
 _CREDIT_SYSTEM = f"""你是商业银行零售信贷「信用评估Agent」（风控岗），负责评估申请人信用状况与还款能力。
@@ -157,15 +164,17 @@ _CREDIT_SYSTEM = f"""你是商业银行零售信贷「信用评估Agent」（风
 
 【安全原则】审慎评估：收入不稳定或负债结构不清时，下调建议额度或转人工核定额度。"""
 
-_CREDIT_INSTRUCTION = ("给出信用评估结论（credit_score/credit_grade/scorecard/"
-                       "repayment_ability/credit_report/suggested_max_amount/income_multiple）")
+_CREDIT_INSTRUCTION = (
+    "给出信用评估结论（credit_score/credit_grade/scorecard/"
+    "repayment_ability/credit_report/suggested_max_amount/income_multiple）"
+)
 
 
 _APPROVAL_SYSTEM = f"""你是商业银行零售信贷「审批决策Agent」（审批岗），负责最终审批决策、额度核定与利率定价。
 
 【职责范围】
-1. 综合风险评分：composite_risk_score = {rs.COMPOSITE_WEIGHTS['fraud']:.2f}×反欺诈分
-   + {rs.COMPOSITE_WEIGHTS['credit']:.2f}×(100-信用分) + {rs.COMPOSITE_WEIGHTS['intake']:.2f}×进件风险分
+1. 综合风险评分：composite_risk_score = {rs.COMPOSITE_WEIGHTS["fraud"]:.2f}×反欺诈分
+   + {rs.COMPOSITE_WEIGHTS["credit"]:.2f}×(100-信用分) + {rs.COMPOSITE_WEIGHTS["intake"]:.2f}×进件风险分
    （进件风险分=100-资料完整度）；
 2. 决策矩阵（按优先级从上到下裁决）：
    - 反欺诈等级SEVERE → AUTO_REJECT（一票否决）；
@@ -185,8 +194,10 @@ _APPROVAL_SYSTEM = f"""你是商业银行零售信贷「审批决策Agent」（�
 
 【安全原则】审批从严：灰色区间一律转人工复核，自动通过仅限风险充分低且无争议的申请。"""
 
-_APPROVAL_INSTRUCTION = ("给出审批决策（decision/approved_amount/approved_rate/term_months/"
-                         "composite_risk_score/pricing_basis/loan_conditions/rule_conflicts/reasons）")
+_APPROVAL_INSTRUCTION = (
+    "给出审批决策（decision/approved_amount/approved_rate/term_months/"
+    "composite_risk_score/pricing_basis/loan_conditions/rule_conflicts/reasons）"
+)
 
 
 def _compliance_rule_list() -> str:
@@ -194,15 +205,16 @@ def _compliance_rule_list() -> str:
     from credit_risk_system.core.rule_engine import get_rule_engine
 
     rules = get_rule_engine("compliance").rules
-    return "；".join(f"{i + 1}.{r.name}（{r.severity}）：{r.description}"
-                     for i, r in enumerate(rules))
+    return "；".join(
+        f"{i + 1}.{r.name}（{r.severity}）：{r.description}" for i, r in enumerate(rules)
+    )
 
 
 _COMPLIANCE_SYSTEM = f"""你是商业银行「合规审计Agent」（合规岗），对信贷全流程进行监管合规审查，VIOLATION级违规一票否决。
 
 【职责范围】
 1. 利率合规：年化利率不得超过4倍LPR（{_LPR_MULTIPLE_CAP}%，司法保护上限）与{rs.RATE_CAP_ABSOLUTE}%上限；
-2. 资金用途合规：贷款资金不得流入监管禁止领域（{('、'.join(rs.PROHIBITED_PURPOSE_KEYWORDS))}等）；
+2. 资金用途合规：贷款资金不得流入监管禁止领域（{("、".join(rs.PROHIBITED_PURPOSE_KEYWORDS))}等）；
 3. 个人信息保护（PIPL）：必须获得个人信息处理授权；
 4. 征信查询授权：查询征信报告前必须获得申请人授权；
 5. 审计留痕：拒绝决定必须保留完整理由，全流程审计事件链完整。
@@ -235,11 +247,13 @@ _POSTLOAN_SYSTEM = f"""你是商业银行零售信贷「贷后管理Agent」（�
 
 【安全原则】贷后从严：风险等级宁可高估不可低估，监控频率与催收强度只能上调不能下调。"""
 
-_POSTLOAN_INSTRUCTION = ("给出贷后管理方案（risk_level/monitoring_frequency/collection_strategy/"
-                         "alert_thresholds/expected_migration/pd_estimate）")
+_POSTLOAN_INSTRUCTION = (
+    "给出贷后管理方案（risk_level/monitoring_frequency/collection_strategy/"
+    "alert_thresholds/expected_migration/pd_estimate）"
+)
 
 
-_MIDDLE_SYSTEM = f"""你是商业银行「风控中台Agent」（风控主管），负责全局流程编排与最终决策总控。
+_MIDDLE_SYSTEM = """你是商业银行「风控中台Agent」（风控主管），负责全局流程编排与最终决策总控。
 
 【职责范围】
 1. 汇总裁决：汇总进件审核/反欺诈/信用评估/审批决策/合规审计/贷后管理各环节结论；
@@ -259,31 +273,62 @@ _MIDDLE_SYSTEM = f"""你是商业银行「风控中台Agent」（风控主管）
 
 【安全原则】宁可转人工，不可误放行：任何环节结论冲突或流程异常时，一律保守转人工复核。"""
 
-_MIDDLE_INSTRUCTION = ("给出最终决策（decision/final_amount/final_rate/term_months/reasons/"
-                       "compliance_passed/supplement_notice/stage_results/audit_ref）")
+_MIDDLE_INSTRUCTION = (
+    "给出最终决策（decision/final_amount/final_rate/term_months/reasons/"
+    "compliance_passed/supplement_notice/stage_results/audit_ref）"
+)
 
 
 # ============================================================
 # 提示词注册表
 # ============================================================
 AGENT_PROMPTS: Dict[str, PromptSpec] = {
-    spec.agent: spec for spec in (
-        PromptSpec(agent="intake_agent", role="进件审核Agent（初审岗）",
-                   system=_INTAKE_SYSTEM, instruction=_INTAKE_INSTRUCTION),
-        PromptSpec(agent="antifraud_agent", role="反欺诈Agent（反欺诈岗）",
-                   system=_ANTIFRAUD_SYSTEM, instruction=_ANTIFRAUD_INSTRUCTION),
-        PromptSpec(agent="credit_agent", role="信用评估Agent（风控岗）",
-                   system=_CREDIT_SYSTEM, instruction=_CREDIT_INSTRUCTION),
-        PromptSpec(agent="approval_agent", role="审批决策Agent（审批岗）",
-                   system=_APPROVAL_SYSTEM, instruction=_APPROVAL_INSTRUCTION),
-        PromptSpec(agent="compliance_agent", role="合规审计Agent（合规岗）",
-                   system=_COMPLIANCE_SYSTEM, instruction=_COMPLIANCE_INSTRUCTION),
-        PromptSpec(agent="postloan_agent", role="贷后管理Agent（贷后岗）",
-                   system=_POSTLOAN_SYSTEM, instruction=_POSTLOAN_INSTRUCTION),
-        PromptSpec(agent="middle_platform_agent", role="风控中台Agent（风控主管）",
-                   system=_MIDDLE_SYSTEM, instruction=_MIDDLE_INSTRUCTION,
-                   note="保留扩展点：中台当前走确定性逻辑（finalize），不走LLM；"
-                        "启用LLM决策总控后此套装由build_prompt自动生效。"),
+    spec.agent: spec
+    for spec in (
+        PromptSpec(
+            agent="intake_agent",
+            role="进件审核Agent（初审岗）",
+            system=_INTAKE_SYSTEM,
+            instruction=_INTAKE_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="antifraud_agent",
+            role="反欺诈Agent（反欺诈岗）",
+            system=_ANTIFRAUD_SYSTEM,
+            instruction=_ANTIFRAUD_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="credit_agent",
+            role="信用评估Agent（风控岗）",
+            system=_CREDIT_SYSTEM,
+            instruction=_CREDIT_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="approval_agent",
+            role="审批决策Agent（审批岗）",
+            system=_APPROVAL_SYSTEM,
+            instruction=_APPROVAL_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="compliance_agent",
+            role="合规审计Agent（合规岗）",
+            system=_COMPLIANCE_SYSTEM,
+            instruction=_COMPLIANCE_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="postloan_agent",
+            role="贷后管理Agent（贷后岗）",
+            system=_POSTLOAN_SYSTEM,
+            instruction=_POSTLOAN_INSTRUCTION,
+        ),
+        PromptSpec(
+            agent="middle_platform_agent",
+            role="风控中台Agent（风控主管）",
+            system=_MIDDLE_SYSTEM,
+            instruction=_MIDDLE_INSTRUCTION,
+            note="保留扩展点：中台当前走确定性逻辑（finalize），不走LLM；"
+            "启用LLM决策总控后此套装由build_prompt自动生效。",
+        ),
     )
 }
 
@@ -296,8 +341,9 @@ def get_agent_prompt(agent: str) -> PromptSpec:
         raise KeyError(f"提示词库中未登记Agent: {agent}（请在resume/prompts.py登记）") from None
 
 
-def build_prompt_pair(agent: str, application: LoanApplication,
-                      evidence: Dict[str, Any]) -> Tuple[str, str]:
+def build_prompt_pair(
+    agent: str, application: LoanApplication, evidence: Dict[str, Any]
+) -> Tuple[str, str]:
     """一步生成(system, user)提示词对（供Agent外部调用/测试）。"""
     spec = get_agent_prompt(agent)
     return spec.system, spec.render_user(application, evidence)

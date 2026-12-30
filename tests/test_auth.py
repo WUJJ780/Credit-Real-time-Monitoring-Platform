@@ -1,4 +1,5 @@
 """离线集成回归。每次使用临时密钥、数据库和内存风控流水线。"""
+
 import os
 import secrets
 import tempfile
@@ -6,6 +7,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -29,6 +31,10 @@ def bearer(payload):
 
 
 class AuthTests(unittest.TestCase):
+    directory: Path
+    password: str
+    template: bytes
+
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -37,20 +43,32 @@ class AuthTests(unittest.TestCase):
         cls.password = secrets.token_urlsafe(20)
         initialize(cls.directory)
         db = AuthStore(cls.directory)
-        for name, role in [("alice", "applicant"), ("bob", "applicant"), ("staff", "analyst"),
-                           ("audit", "auditor"), ("admin", "admin")]:
+        for name, role in [
+            ("alice", "applicant"),
+            ("bob", "applicant"),
+            ("staff", "analyst"),
+            ("audit", "auditor"),
+            ("admin", "admin"),
+        ]:
             db.create_user(name, cls.password, role)
         cls.template = db.path.read_bytes()
 
     def setUp(self):
         (self.directory / "auth.sqlite3").write_bytes(self.template)
-        overrides = {k: False for k in dir(settings) if k.endswith("_ENABLED")}
-        overrides.update(LLM_API_KEY="", BAIDU_OCR_API_KEY="", BAILIAN_API_KEY="",
-                         DATA_DIR=self.directory, OUTPUT_DIR=self.directory)
+        overrides: dict[str, Any] = {k: False for k in dir(settings) if k.endswith("_ENABLED")}
+        overrides.update(
+            LLM_API_KEY="",
+            BAIDU_OCR_API_KEY="",
+            BAILIAN_API_KEY="",
+            DATA_DIR=self.directory,
+            OUTPUT_DIR=self.directory,
+        )
         pipe = AsyncRiskPipeline()
-        for item in (patch.dict(os.environ, AUTH_DIR=str(self.directory)),
-                     patch.multiple(settings, **overrides),
-                     patch.multiple(server, pipeline=pipe, rag_agent=RAGAgent(pipe))):
+        for item in (
+            patch.dict(os.environ, AUTH_DIR=str(self.directory)),
+            patch.multiple(settings, **overrides),
+            patch.multiple(server, pipeline=pipe, rag_agent=RAGAgent(pipe)),
+        ):
             item.start()
             self.addCleanup(item.stop)
         ctx = TestClient(server.app, base_url=URL)
@@ -59,7 +77,9 @@ class AuthTests(unittest.TestCase):
         self.db = server.app.state.auth
 
     def login(self, name="alice"):
-        response = self.client.post(ROOT + "/login", json={"username": name, "password": self.password})
+        response = self.client.post(
+            ROOT + "/login", json={"username": name, "password": self.password}
+        )
         self.assertEqual(response.status_code, 200, response.status_code)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("refresh_token", response.json())
@@ -74,12 +94,21 @@ class AuthTests(unittest.TestCase):
     def test_protected_routes_and_public_health(self):
         self.assertEqual(self.client.get("/healthz").status_code, 200)
         for method, url in [
-            ("POST", APPS), ("POST", APPS + "/batch"), ("GET", APPS),
-            ("GET", APPS + "/TEST001"), ("GET", APPS + "/TEST001/events"),
-            ("POST", APPS + "/TEST001/supplement"), ("POST", "/api/v1/demo"),
-            ("GET", "/api/v1/stats"), ("POST", CHAT), ("GET", CHAT + "/history/one"),
-            ("GET", ROOT + "/users"), ("GET", ROOT + "/sessions"), ("GET", ROOT + "/me"),
-            ("POST", ROOT + "/logout"), ("POST", ROOT + "/change-password"),
+            ("POST", APPS),
+            ("POST", APPS + "/batch"),
+            ("GET", APPS),
+            ("GET", APPS + "/TEST001"),
+            ("GET", APPS + "/TEST001/events"),
+            ("POST", APPS + "/TEST001/supplement"),
+            ("POST", "/api/v1/demo"),
+            ("GET", "/api/v1/stats"),
+            ("POST", CHAT),
+            ("GET", CHAT + "/history/one"),
+            ("GET", ROOT + "/users"),
+            ("GET", ROOT + "/sessions"),
+            ("GET", ROOT + "/me"),
+            ("POST", ROOT + "/logout"),
+            ("POST", ROOT + "/change-password"),
         ]:
             with self.subTest(url=url, method=method):
                 response = self.client.request(method, url)
@@ -96,7 +125,9 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn(bad["password"], invalid.text)
         self.login("bob")
         with self.db.db() as db:
-            self.assertTrue(db.execute("SELECT password_hash FROM users").fetchone()[0].startswith("$argon2id$"))
+            self.assertTrue(
+                db.execute("SELECT password_hash FROM users").fetchone()[0].startswith("$argon2id$")
+            )
         contents = self.db.path.read_bytes()
         self.assertNotIn(self.password.encode(), contents)
         self.assertNotIn(self.client.cookies[COOKIE].encode(), contents)
@@ -105,8 +136,10 @@ class AuthTests(unittest.TestCase):
         payload = self.login()
         self.assertEqual(self.client.get(APPS).status_code, 401)
         self.assertEqual(self.client.post(ROOT + "/refresh").status_code, 403)
-        for headers, code in [({**REFRESH, "Origin": "https://external.invalid"}, 403),
-                              ({**REFRESH, "X-Credit-Session": "another-session"}, 401)]:
+        for headers, code in [
+            ({**REFRESH, "Origin": "https://external.invalid"}, 403),
+            ({**REFRESH, "X-Credit-Session": "another-session"}, 401),
+        ]:
             self.assertEqual(self.client.post(ROOT + "/refresh", headers=headers).status_code, code)
         self.assertEqual(self.client.post(ROOT + "/refresh", headers=REFRESH).status_code, 200)
         self.assert_access(payload, 200)
@@ -177,7 +210,9 @@ class AuthTests(unittest.TestCase):
         self.assert_access(first, 401)
         self.assert_access(second, 200)
         third = self.login()
-        self.assertEqual(self.client.post(ROOT + "/logout-all", headers=bearer(third)).status_code, 200)
+        self.assertEqual(
+            self.client.post(ROOT + "/logout-all", headers=bearer(third)).status_code, 200
+        )
         self.assertNotIn(COOKIE, self.client.cookies)
         self.assert_access(second, 401)
         self.assert_access(third, 401)
@@ -185,7 +220,9 @@ class AuthTests(unittest.TestCase):
 
     def test_single_logout(self):
         first, second = self.login(), self.login()
-        self.assertEqual(self.client.post(ROOT + "/logout", headers=bearer(second)).status_code, 200)
+        self.assertEqual(
+            self.client.post(ROOT + "/logout", headers=bearer(second)).status_code, 200
+        )
         self.assertNotIn(COOKIE, self.client.cookies)
         self.assert_access(first, 200)
         self.assert_access(second, 401)
@@ -195,14 +232,24 @@ class AuthTests(unittest.TestCase):
         new = secrets.token_urlsafe(24)
         change = ROOT + "/change-password"
         body = {"old_password": self.password, "new_password": new}
-        self.assertEqual(self.client.post(change, json={**body, "old_password": "wrong"},
-                                          headers=bearer(first)).status_code, 403)
-        self.assertEqual(self.client.post(change, json=body, headers=bearer(second)).status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                change, json={**body, "old_password": "wrong"}, headers=bearer(first)
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(change, json=body, headers=bearer(second)).status_code, 200
+        )
         self.assert_access(first, 401)
         self.assert_access(second, 401)
         for password, status in [(self.password, 401), (new, 200)]:
-            self.assertEqual(self.client.post(ROOT + "/login", json={
-                "username": "alice", "password": password}).status_code, status)
+            self.assertEqual(
+                self.client.post(
+                    ROOT + "/login", json={"username": "alice", "password": password}
+                ).status_code,
+                status,
+            )
 
     def test_admin_role_change_and_disable(self):
         admin, alice = self.login("admin"), self.login()
@@ -213,18 +260,30 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.post(users, headers=headers, json=body).status_code, 201)
         self.assertEqual(self.client.post(users, headers=headers, json=body).status_code, 409)
         self.assertNotIn("password", self.client.get(users, headers=headers).text)
-        self.assertEqual(self.client.patch(users + "/" + admin["user"]["id"], headers=headers,
-                                           json={"active": False}).status_code, 409)
+        self.assertEqual(
+            self.client.patch(
+                users + "/" + admin["user"]["id"], headers=headers, json={"active": False}
+            ).status_code,
+            409,
+        )
         url = users + "/" + alice["user"]["id"]
-        self.assertEqual(self.client.patch(url, headers=headers, json={"role": "analyst"}).status_code, 200)
+        self.assertEqual(
+            self.client.patch(url, headers=headers, json={"role": "analyst"}).status_code, 200
+        )
         self.assert_access(alice, 401)
         self.assertEqual(self.client.post(ROOT + "/refresh", headers=REFRESH).status_code, 401)
         staff = self.login()
         self.assertEqual(staff["user"]["role"], "analyst")
-        self.assertEqual(self.client.patch(url, headers=headers, json={"active": False}).status_code, 200)
+        self.assertEqual(
+            self.client.patch(url, headers=headers, json={"active": False}).status_code, 200
+        )
         self.assert_access(staff, 401)
-        self.assertEqual(self.client.post(ROOT + "/login", json={
-            "username": "alice", "password": self.password}).status_code, 401)
+        self.assertEqual(
+            self.client.post(
+                ROOT + "/login", json={"username": "alice", "password": self.password}
+            ).status_code,
+            401,
+        )
 
     def test_roles(self):
         alice, staff, audit = [bearer(self.login(name)) for name in ("alice", "staff", "audit")]
@@ -255,8 +314,10 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.post(APPS, headers=bob, json=data).status_code, 409)
         for path in (item, item + "/events"):
             self.assertEqual(self.client.get(path, headers=bob).status_code, 404)
-        self.assertEqual(self.client.post(item + "/supplement", headers=bob,
-                                          json={"documents": []}).status_code, 404)
+        self.assertEqual(
+            self.client.post(item + "/supplement", headers=bob, json={"documents": []}).status_code,
+            404,
+        )
         self.assertEqual(self.client.get(APPS, headers=bob).json()["total"], 0)
         self.client.post(APPS, headers=bob, json={**data, "application_id": "TEST1002"})
         result = self.client.get(APPS + "?limit=1", headers=alice).json()
@@ -266,16 +327,23 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get(APPS, headers=audit).json()["total"], 2)
 
         def chat(headers, message):
-            return self.client.post(CHAT, headers=headers, json={
-                "session_id": "shared", "message": message}).json()["reply"]
+            return self.client.post(
+                CHAT, headers=headers, json={"session_id": "shared", "message": message}
+            ).json()["reply"]
 
         self.assertIn("收入证明", chat(alice, "补件 TEST1001"))
-        self.assertEqual(self.client.get(CHAT + "/history/shared", headers=bob).json()["history"], [])
+        self.assertEqual(
+            self.client.get(CHAT + "/history/shared", headers=bob).json()["history"], []
+        )
         self.assertIn("未找到", chat(bob, "查询进度 TEST1001"))
         self.assertIn("未找到", chat(bob, "补件 TEST1001"))
         self.assertIn("补件办理完成", chat(alice, "已上传收入证明"))
-        self.assertEqual(self.client.post(item + "/supplement", headers=alice,
-                                          json={"documents": []}).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                item + "/supplement", headers=alice, json={"documents": []}
+            ).status_code,
+            409,
+        )
 
     def test_batch_ownership_rollback(self):
         alice = bearer(self.login())
@@ -284,8 +352,9 @@ class AuthTests(unittest.TestCase):
         data["application_id"] = "TEST2001"
         another = {**data, "application_id": "TEST2002"}
         self.assertEqual(self.client.post(APPS, headers=alice, json=data).status_code, 202)
-        self.assertEqual(self.client.post(APPS + "/batch", headers=staff,
-                                          json=[another, data]).status_code, 409)
+        self.assertEqual(
+            self.client.post(APPS + "/batch", headers=staff, json=[another, data]).status_code, 409
+        )
         self.assertEqual(self.client.post(APPS, headers=alice, json=another).status_code, 202)
         self.assertEqual(self.client.get(APPS, headers=alice).json()["total"], 2)
 
@@ -312,9 +381,12 @@ class AuthTests(unittest.TestCase):
         second = demo(staff)
         self.assertNotEqual(first, second)
         for headers, app_id in [(admin, first), (staff, second)]:
-            self.assertIn("completed", self.client.get(APPS + "/" + app_id + "/events", headers=headers).text)
-            reply = self.client.post(CHAT, headers=headers, json={
-                "session_id": "s1", "message": "补件 " + app_id}).json()["reply"]
+            self.assertIn(
+                "completed", self.client.get(APPS + "/" + app_id + "/events", headers=headers).text
+            )
+            reply = self.client.post(
+                CHAT, headers=headers, json={"session_id": "s1", "message": "补件 " + app_id}
+            ).json()["reply"]
             self.assertIn("收入证明", reply)
 
     def test_stream_rechecks_revocation_before_next_event(self):
@@ -331,11 +403,14 @@ class AuthTests(unittest.TestCase):
         async def run():
             await server.pipeline.submit(application, owner_id=user.user_id)
             await server.pipeline.wait(application.application_id, owner_id=user.user_id)
-            stream = await server.stream_events(application.application_id, self.db, user, credentials)
-            self.assertIn("submitted", await anext(stream.body_iterator))
+            stream = await server.stream_events(
+                application.application_id, self.db, user, credentials
+            )
+            iterator = aiter(stream.body_iterator)
+            self.assertIn("submitted", await anext(iterator))
             self.db.revoke(user, user.sid)
             with self.assertRaises(StopAsyncIteration):
-                await anext(stream.body_iterator)
+                await anext(iterator)
 
         asyncio.run(run())
 
@@ -351,7 +426,6 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertIn("completed", self.client.get(path + "/events", headers=alice).text)
         self.assertEqual(self.client.get(path, headers=bearer(self.login("bob"))).status_code, 404)
-
 
     def test_offline_key_rotation(self):
         payload = self.login()

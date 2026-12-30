@@ -1,4 +1,5 @@
 """SQLite 会话库。每次操作独立连接，写事务先取锁再检查，跨线程也只可轮换一次。"""
+
 import hashlib
 import logging
 import os
@@ -91,9 +92,10 @@ def auth_directory() -> Path:
 
 
 def _write_new_key(path: Path):
-    key = Ed25519PrivateKey.generate().private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                           0o600), "wb") as out:
+    key = Ed25519PrivateKey.generate().private_bytes(
+        Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+    )
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
         out.write(key)
 
 
@@ -109,7 +111,9 @@ class AuthStore:
     def __init__(self, directory: Path):
         self.path = directory / "auth.sqlite3"
         try:
-            self.key = Ed25519PrivateKey.from_private_bytes((directory / "signing.key").read_bytes())
+            self.key = Ed25519PrivateKey.from_private_bytes(
+                (directory / "signing.key").read_bytes()
+            )
         except FileNotFoundError as exc:
             raise RuntimeError("请先运行 python -m credit_risk_system.auth init admin") from exc
         self.public_key = self.key.public_key()
@@ -142,8 +146,9 @@ class AuthStore:
             pending.unlink(missing_ok=True)
         logger.info("已离线轮换签名密钥并撤销所有会话")
 
-    def create_user(self, username: str, password: str, role: str,
-                    *, actor: Principal | None = None) -> str:
+    def create_user(
+        self, username: str, password: str, role: str, *, actor: Principal | None = None
+    ) -> str:
         if not re.fullmatch(USERNAME, username) or role not in PERMISSIONS:
             raise ValueError("用户名或角色不合法")
         encoded = _password_hash(password)
@@ -152,35 +157,46 @@ class AuthStore:
             if actor is not None:
                 self._admin(db, actor)
             try:
-                db.execute("INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)",
-                           (uid, username.lower(), encoded, role))
+                db.execute(
+                    "INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)",
+                    (uid, username.lower(), encoded, role),
+                )
             except sqlite3.IntegrityError as exc:
                 raise Conflict("账号已存在") from exc
-        logger.info("创建账号 actor=%s uid=%s role=%s", actor.user_id if actor else "cli", uid, role)
+        logger.info(
+            "创建账号 actor=%s uid=%s role=%s", actor.user_id if actor else "cli", uid, role
+        )
         return uid
 
     def users(self) -> list:
         with self.db() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,username,role,active FROM users ORDER BY username")]
+            return [
+                dict(row)
+                for row in db.execute("SELECT id,username,role,active FROM users ORDER BY username")
+            ]
 
     def update_user(self, actor: Principal, uid: str, role: str | None, active: bool | None):
         if uid == actor.user_id or (role is not None and role not in PERMISSIONS):
             raise Conflict("禁止修改自身权限或设置无效角色")
         with self.db(write=True) as db:
             self._admin(db, actor)
-            result = db.execute("UPDATE users SET role=COALESCE(?,role), active=COALESCE(?,active) "
-                                "WHERE id=?", (role, active, uid))
+            result = db.execute(
+                "UPDATE users SET role=COALESCE(?,role), active=COALESCE(?,active) WHERE id=?",
+                (role, active, uid),
+            )
             if not result.rowcount:
                 raise LookupError
             db.execute("UPDATE sessions SET revoked=? WHERE user_id=?", (int(time.time()), uid))
-        logger.info("更新账号并撤销会话 actor=%s uid=%s role=%s active=%s",
-                    actor.user_id, uid, role, active)
+        logger.info(
+            "更新账号并撤销会话 actor=%s uid=%s role=%s active=%s", actor.user_id, uid, role, active
+        )
 
     def change_password(self, user: Principal, old: str, new: str, source: str):
         nonce = self._attempt(user.username, source)
         with self.db() as db:
-            row = db.execute("SELECT password_hash FROM users WHERE id=?", (user.user_id,)).fetchone()
+            row = db.execute(
+                "SELECT password_hash FROM users WHERE id=?", (user.user_id,)
+            ).fetchone()
         if not row or not _verify(row[0], old):
             raise Denied
         with self.db(write=True) as db:
@@ -192,7 +208,9 @@ class AuthStore:
             if self._principal(db, user.sid, int(time.time())) != user:
                 raise Denied
             db.execute("UPDATE users SET password_hash=? WHERE id=?", (encoded, user.user_id))
-            db.execute("UPDATE sessions SET revoked=? WHERE user_id=?", (int(time.time()), user.user_id))
+            db.execute(
+                "UPDATE sessions SET revoked=? WHERE user_id=?", (int(time.time()), user.user_id)
+            )
         logger.info("修改密码并撤销会话 uid=%s", user.user_id)
 
     def _attempt(self, username: str, source: str):
@@ -201,8 +219,16 @@ class AuthStore:
         # 在耗时密码校验前占用尝试额度，避免并发请求穿透限制。
         with self.db(write=True) as db:
             db.execute("DELETE FROM attempts WHERE ts<=?", (now - 300,))
-            if (db.execute("SELECT count(*) FROM attempts WHERE username=?", (username,)).fetchone()[0] >= 5
-                    or db.execute("SELECT count(*) FROM attempts WHERE source=?", (source,)).fetchone()[0] >= 25):
+            if (
+                db.execute(
+                    "SELECT count(*) FROM attempts WHERE username=?", (username,)
+                ).fetchone()[0]
+                >= 5
+                or db.execute("SELECT count(*) FROM attempts WHERE source=?", (source,)).fetchone()[
+                    0
+                ]
+                >= 25
+            ):
                 raise Throttled
             db.execute("INSERT INTO attempts VALUES(?,?,?,?)", (nonce, username, source, now))
         return nonce
@@ -212,7 +238,11 @@ class AuthStore:
         nonce = self._attempt(username, source)
         with self.db() as db:
             row = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-        if not _verify(row["password_hash"] if row else self.dummy, password) or not row or not row["active"]:
+        if (
+            not _verify(row["password_hash"] if row else self.dummy, password)
+            or not row
+            or not row["active"]
+        ):
             logger.warning("登录失败 source=%s", source)
             raise Denied
         with self.db(write=True) as db:
@@ -224,22 +254,46 @@ class AuthStore:
             db.execute("DELETE FROM attempts WHERE nonce=?", (nonce,))
             db.execute("DELETE FROM sessions WHERE expires<=? OR revoked IS NOT NULL", (now,))
             user = Principal(row["id"], username, row["role"], uuid4().hex)
-            db.execute("INSERT INTO sessions(sid,user_id,created,expires) VALUES(?,?,?,?)",
-                       (user.sid, user.user_id, now, now + IDLE_TTL))
+            db.execute(
+                "INSERT INTO sessions(sid,user_id,created,expires) VALUES(?,?,?,?)",
+                (user.sid, user.user_id, now, now + IDLE_TTL),
+            )
             tokens = self._issue(db, user, now, now + IDLE_TTL)
         logger.info("登录成功 uid=%s", user.user_id)
         return tokens
 
     def _issue(self, db, user, now, expires):
         refresh = secrets.token_urlsafe(48)
-        db.execute("INSERT INTO refresh_tokens(digest,sid) VALUES(?,?)", (_digest(refresh), user.sid))
+        db.execute(
+            "INSERT INTO refresh_tokens(digest,sid) VALUES(?,?)", (_digest(refresh), user.sid)
+        )
         end = min(now + ACCESS_TTL, expires)
-        access = jwt.encode({"iss": ISSUER, "aud": AUDIENCE, "sub": user.user_id,
-                             "sid": user.sid, "jti": uuid4().hex, "iat": now,
-                             "nbf": now, "exp": end, "token_use": "access"},
-                            self.key, algorithm="EdDSA", headers={"typ": "at+jwt"})
-        return ({"access_token": access, "token_type": "Bearer", "expires_in": end - now,
-                 "user": user.public()}, refresh, expires - now)
+        access = jwt.encode(
+            {
+                "iss": ISSUER,
+                "aud": AUDIENCE,
+                "sub": user.user_id,
+                "sid": user.sid,
+                "jti": uuid4().hex,
+                "iat": now,
+                "nbf": now,
+                "exp": end,
+                "token_use": "access",
+            },
+            self.key,
+            algorithm="EdDSA",
+            headers={"typ": "at+jwt"},
+        )
+        return (
+            {
+                "access_token": access,
+                "token_type": "Bearer",
+                "expires_in": end - now,
+                "user": user.public(),
+            },
+            refresh,
+            expires - now,
+        )
 
     def refresh(self, token: str, expected_sid: str | None = None):
         if len(token) != 64:
@@ -247,8 +301,11 @@ class AuthStore:
         digest = _digest(token)
         with self.db(write=True) as db:
             now = int(time.time())
-            row = db.execute("SELECT sid,used,created FROM refresh_tokens JOIN sessions USING(sid) "
-                             "WHERE digest=?", (digest,)).fetchone()
+            row = db.execute(
+                "SELECT sid,used,created FROM refresh_tokens JOIN sessions USING(sid) "
+                "WHERE digest=?",
+                (digest,),
+            ).fetchone()
             if not row:
                 raise Denied
             sid = row["sid"]
@@ -269,12 +326,14 @@ class AuthStore:
 
     @staticmethod
     def _principal(db, sid, now) -> Principal:
-        row = db.execute("SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id=s.user_id "
-                         "WHERE s.sid=? AND s.revoked IS NULL AND s.expires>? AND s.created>? AND u.active=1",
-                         (sid, now, now - MAX_TTL)).fetchone()
+        row = db.execute(
+            "SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.sid=? AND s.revoked IS NULL AND s.expires>? AND s.created>? AND u.active=1",
+            (sid, now, now - MAX_TTL),
+        ).fetchone()
         if not row or row["role"] not in PERMISSIONS:
             raise Denied
-        return Principal(*row, sid)
+        return Principal(row["id"], row["username"], row["role"], sid)
 
     def _admin(self, db, actor):
         if self._principal(db, actor.sid, int(time.time())) != actor or not actor.can("users"):
@@ -284,14 +343,22 @@ class AuthStore:
         if len(access) > 4096:
             raise Denied
         try:
-            data = jwt.decode_complete(access, self.public_key, algorithms=["EdDSA"],
-                                       issuer=ISSUER, audience=AUDIENCE,
-                                       options={"require": ["exp", "iat", "nbf", "sub", "sid", "jti", "token_use"]})
+            data = jwt.decode_complete(
+                access,
+                self.public_key,
+                algorithms=["EdDSA"],
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                options={"require": ["exp", "iat", "nbf", "sub", "sid", "jti", "token_use"]},
+            )
         except (jwt.InvalidTokenError, TypeError, ValueError) as exc:
             raise Denied from exc
         claims = data["payload"]
-        if (data["header"].get("typ") != "at+jwt" or claims["token_use"] != "access"
-                or not isinstance(claims["sid"], str)):
+        if (
+            data["header"].get("typ") != "at+jwt"
+            or claims["token_use"] != "access"
+            or not isinstance(claims["sid"], str)
+        ):
             raise Denied
         with self.db() as db:
             user = self._principal(db, claims["sid"], int(time.time()))
@@ -301,14 +368,21 @@ class AuthStore:
 
     def sessions(self, user: Principal) -> list:
         with self.db() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT sid,created,expires FROM sessions WHERE user_id=? AND revoked IS NULL "
-                "AND expires>? ORDER BY created DESC", (user.user_id, int(time.time())))]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT sid,created,expires FROM sessions WHERE user_id=? AND revoked IS NULL "
+                    "AND expires>? ORDER BY created DESC",
+                    (user.user_id, int(time.time())),
+                )
+            ]
 
     def revoke(self, user: Principal, sid: str | None):
         with self.db(write=True) as db:
-            result = db.execute("UPDATE sessions SET revoked=? WHERE user_id=? AND (? IS NULL OR sid=?)",
-                                (int(time.time()), user.user_id, sid, sid))
+            result = db.execute(
+                "UPDATE sessions SET revoked=? WHERE user_id=? AND (? IS NULL OR sid=?)",
+                (int(time.time()), user.user_id, sid, sid),
+            )
             if not result.rowcount:
                 raise LookupError
         logger.info("注销 uid=%s all=%s", user.user_id, sid is None)
@@ -320,6 +394,8 @@ class AuthStore:
                 raise Denied
             for app_id in ids:
                 db.execute("INSERT OR IGNORE INTO owners VALUES(?,?)", (app_id, user.user_id))
-                owner = db.execute("SELECT user_id FROM owners WHERE application_id=?", (app_id,)).fetchone()
+                owner = db.execute(
+                    "SELECT user_id FROM owners WHERE application_id=?", (app_id,)
+                ).fetchone()
                 if owner[0] != user.user_id:
                     raise Conflict("申请单号不可用，请更换单号")

@@ -5,6 +5,7 @@
 团伙识别：从申请人出发广度遍历可疑关系（设备/手机/IP），若连通组件中
 包含已确认欺诈团伙成员或历史欺诈案件节点，判定为团伙欺诈风险。
 """
+
 import threading
 from abc import ABC, abstractmethod
 from collections import deque
@@ -36,7 +37,7 @@ class InMemoryFraudGraph(FraudGraph):
     """内存实现（离线演示/单元测试）。线程安全：高并发下多任务并发读写。"""
 
     def __init__(self):
-        self.nodes: Dict[str, dict] = {}   # node_id -> {type, label, ...}
+        self.nodes: Dict[str, dict] = {}  # node_id -> {type, label, ...}
         self.edges: Dict[str, List[Tuple[str, str]]] = {}  # node_id -> [(neighbor, relation)]
         self._lock = threading.RLock()
 
@@ -63,8 +64,11 @@ class InMemoryFraudGraph(FraudGraph):
                     links.append((other, "SHARED_PHONE"))
                 if attrs["ip"] and attrs["ip"] == other_attrs.get("ip"):
                     links.append((other, "SHARED_IP"))
-                if (other_attrs.get("type") == "applicant"
-                        and attrs["employer"] and attrs["employer"] == other_attrs.get("employer")):
+                if (
+                    other_attrs.get("type") == "applicant"
+                    and attrs["employer"]
+                    and attrs["employer"] == other_attrs.get("employer")
+                ):
                     links.append((other, "SAME_EMPLOYER"))
             self.nodes[node_id] = attrs
             self.edges[node_id] = links
@@ -122,6 +126,7 @@ class InMemoryFraudGraph(FraudGraph):
                 fraud_linked = True
                 if attrs.get("type") == "fraud_case":
                     linked_case = nid
+        gang_id: str | None
         if fraud_linked:
             score = float(rs.GANG_FRAUD_LINK_SCORE)
             gang_id = f"GANG-{linked_case or 'UNKNOWN'}"
@@ -227,13 +232,15 @@ def _seed_demo_data(graph: FraudGraph) -> None:
     ring = graph
     # 已确认欺诈团伙（共享设备/手机号）
     for i in range(1, 6):
-        ring.add_fraud_node(f"RING-2025-0{i}", "fraud_ring",
-                            device_id="DEV_FRAUD_X", phone=f"1990000{i:04d}")
+        ring.add_fraud_node(
+            f"RING-2025-0{i}", "fraud_ring", device_id="DEV_FRAUD_X", phone=f"1990000{i:04d}"
+        )
     # 历史欺诈案件
     ring.add_fraud_node("FRAUD-2025-009", "fraud_case", device_id="DEV_FRAUD_X")
     for i in range(1, 6):
         ring.link("FRAUD-2025-009", f"RING-2025-0{i}", "INVOLVED")
     # 历史正常申请人（用于演示共享设备弱关联）
-    ring.add_fraud_node("HIST-NORMAL-001", "applicant",
-                        device_id="DEV_0007", label="normal", phone="13600009999")
+    ring.add_fraud_node(
+        "HIST-NORMAL-001", "applicant", device_id="DEV_0007", label="normal", phone="13600009999"
+    )
     logger.debug("已写入演示种子数据: 欺诈团伙RING-2025-0* + 案件FRAUD-2025-009")

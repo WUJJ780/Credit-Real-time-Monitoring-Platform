@@ -42,6 +42,17 @@ class QualityTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     quality.collect("lint")
 
+    def test_mypy_empty_success_report_but_not_empty_error_report(self) -> None:
+        with patch.object(subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess(["mypy"], 0, "\n")
+            self.assertEqual(quality.collect("types"), {})
+            run.return_value = subprocess.CompletedProcess(["mypy"], 1, "\n")
+            with self.assertRaises(RuntimeError):
+                quality.collect("types")
+            run.return_value = subprocess.CompletedProcess(["mypy"], 0, "unexpected")
+            with self.assertRaises(ValueError):
+                quality.collect("types")
+
     def test_error_parsers(self) -> None:
         self.assertIn("a.py", quality.parse_report("format", "Would reformat: a.py\n"))
         self.assertIn(

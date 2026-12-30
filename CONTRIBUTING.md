@@ -51,4 +51,4 @@ python -m unittest discover -s tests -v
 - **必须、禁止** 表示验收条件。**建议** 表示默认做法，可在评审中说明替代方案。**目标、候选、规划** 表示需要评估的方向，不能据此安装工具或改变项目。
 - 运行行为以目标提交的代码和可复现实验为依据。设计意图查已批准的决策记录。发生冲突时写明两者差异，保留现有授权边界，按实际影响分级解决。
 - 业务参数以[策略配置](credit_risk_system/config/risk_strategy.py)为准。工作流说明引用对应专题，避免复制容易过期的阈值和权限表。修改规范时检查引用、示例、负责人及验收方式。
-- 第四阶段将 Ruff、MyPy、pre-commit 和 GitHub Actions 接入提交流程。存量问题、合并条件、单人开发保护方式与运行证据见[质量检查指南](docs/quality-gates.md)。人类验收结论须单独记录。
+- 第四阶段将 Ruff、MyPy、pre-commit 和 GitHub Actions 接入提交流程。存量问题、合并条件、单人开发保护方式与运行证据见[质量检查指南](docs/quality-gates.md)和[历史代码整改记录](docs/quality-review.md)。人类验收结论须单独记录。

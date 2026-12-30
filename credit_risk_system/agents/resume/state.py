@@ -27,6 +27,7 @@
   - LLM Function Calling工具参数schema（query_blacklist等参数模型）
     见 core/tools.py —— 工具入参而非Agent输出。
 """
+
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, TypedDict
@@ -47,12 +48,13 @@ class AgentStatus(str, Enum):
     消费者：编排器条件路由（orchestrator._route_after_*）、
             决策总控（FinalDecision.stage_results）、审计留痕。
     """
-    PASS = "PASS"                    # 本环节通过，流程继续
-    REJECT = "REJECT"                # 本环节否决
-    SUPPLEMENT = "SUPPLEMENT"        # 要求补件
+
+    PASS = "PASS"  # 本环节通过，流程继续
+    REJECT = "REJECT"  # 本环节否决
+    SUPPLEMENT = "SUPPLEMENT"  # 要求补件
     MANUAL_REVIEW = "MANUAL_REVIEW"  # 转人工复核
     PENDING = "PENDING"
-    SKIPPED = "SKIPPED"              # 环节跳过
+    SKIPPED = "SKIPPED"  # 环节跳过
 
 
 class NextAction(str, Enum):
@@ -62,15 +64,17 @@ class NextAction(str, Enum):
     消费者：决策总控与流程编排（声明式语义，实际路由由
             orchestrator的conditional_edges实现）。
     """
-    CONTINUE = "CONTINUE"       # 进入下一环节
-    STOP = "STOP"               # 终止流程（拒绝）
-    SUPPLEMENT = "SUPPLEMENT"   # 终止流程（补件）
-    ESCALATE = "ESCALATE"       # 升级人工/异常升级
-    FINALIZE = "FINALIZE"       # 进入汇总
+
+    CONTINUE = "CONTINUE"  # 进入下一环节
+    STOP = "STOP"  # 终止流程（拒绝）
+    SUPPLEMENT = "SUPPLEMENT"  # 终止流程（补件）
+    ESCALATE = "ESCALATE"  # 升级人工/异常升级
+    FINALIZE = "FINALIZE"  # 进入汇总
 
 
 class FraudLevel(str, Enum):
     """反欺诈风险等级（由欺诈分按FRAUD_BANDS阈值映射）。"""
+
     LOW = "LOW"
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
@@ -79,6 +83,7 @@ class FraudLevel(str, Enum):
 
 class CreditGrade(str, Enum):
     """信用等级（由信用评分按GRADE_BANDS阈值映射，A最优E最差）。"""
+
     A = "A"
     B = "B"
     C = "C"
@@ -88,6 +93,7 @@ class CreditGrade(str, Enum):
 
 class RiskLevel(str, Enum):
     """贷后风险分级（贷后管理Agent输出，决定监控频率与催收策略）。"""
+
     A = "A"
     B = "B"
     C = "C"
@@ -97,17 +103,19 @@ class RiskLevel(str, Enum):
 
 class ApprovalDecision(str, Enum):
     """审批决策枚举（审批决策Agent输出）。"""
-    AUTO_APPROVE = "AUTO_APPROVE"      # 自动审批通过
-    AUTO_REJECT = "AUTO_REJECT"        # 自动拒绝
-    MANUAL_REVIEW = "MANUAL_REVIEW"    # 转人工复核
+
+    AUTO_APPROVE = "AUTO_APPROVE"  # 自动审批通过
+    AUTO_REJECT = "AUTO_REJECT"  # 自动拒绝
+    MANUAL_REVIEW = "MANUAL_REVIEW"  # 转人工复核
 
 
 class FinalStatus(str, Enum):
     """最终决策枚举（风控中台Agent汇总输出，对外业务结论）。"""
-    APPROVED = "APPROVED"              # 审批通过
-    REJECTED = "REJECTED"              # 审批拒绝
-    MANUAL_REVIEW = "MANUAL_REVIEW"    # 转人工复核
-    SUPPLEMENT = "SUPPLEMENT"          # 补件
+
+    APPROVED = "APPROVED"  # 审批通过
+    REJECTED = "REJECTED"  # 审批拒绝
+    MANUAL_REVIEW = "MANUAL_REVIEW"  # 转人工复核
+    SUPPLEMENT = "SUPPLEMENT"  # 补件
 
 
 class ApplicationStatus(str, Enum):
@@ -116,12 +124,13 @@ class ApplicationStatus(str, Enum):
     生命周期：SUBMITTED(排队) -> PROCESSING -> COMPLETED / FAILED / TIMEOUT；
     DUPLICATE为幂等受理标记（重复提交同一申请单号时返回原单）。
     """
-    SUBMITTED = "SUBMITTED"      # 已受理，排队中
-    PROCESSING = "PROCESSING"    # 处理中
-    COMPLETED = "COMPLETED"      # 已完成
-    FAILED = "FAILED"            # 处理异常
-    TIMEOUT = "TIMEOUT"          # 处理超时
-    DUPLICATE = "DUPLICATE"      # 重复提交（幂等受理）
+
+    SUBMITTED = "SUBMITTED"  # 已受理，排队中
+    PROCESSING = "PROCESSING"  # 处理中
+    COMPLETED = "COMPLETED"  # 已完成
+    FAILED = "FAILED"  # 处理异常
+    TIMEOUT = "TIMEOUT"  # 处理超时
+    DUPLICATE = "DUPLICATE"  # 重复提交（幂等受理）
 
 
 # ============================================================
@@ -135,10 +144,11 @@ class AuditEvent(BaseModel):
     消费者：合规审计Agent（审计留痕完整性规则）、MinIO审计件、
             output/<申请单号>_decision.json 留痕文件。
     """
+
     ts: datetime = Field(default_factory=datetime.now)
-    agent: str                                    # 事件来源Agent名
-    layer: str                                    # 决策层：LLM推理/规则引擎/默认兜底/system
-    level: str = "INFO"                           # INFO / WARNING / VIOLATION
+    agent: str  # 事件来源Agent名
+    layer: str  # 决策层：LLM推理/规则引擎/默认兜底/system
+    level: str = "INFO"  # INFO / WARNING / VIOLATION
     message: str
 
 
@@ -150,6 +160,7 @@ class AgentResult(BaseModel):
     生产者：每个Agent（BaseAgent.run/arun在输出前统一回填元信息）；
     消费者：编排器路由、后续Agent的证据采集、审计与消息总线。
     """
+
     model_config = ConfigDict(extra="ignore")
 
     agent: str = Field(default="", description="Agent名称")
@@ -173,6 +184,7 @@ class IntakeResult(AgentResult):
     消费者：编排器路由（PASS→反欺诈，REJECT/SUPPLEMENT→合规审计→总控）、
             审批Agent（completeness_score折算进件风险分）。
     """
+
     completeness_score: float = Field(description="资料完整度评分(0-100)")
     identity_verified: bool = Field(description="三要素核验是否通过")
     ocr_confidence: float = Field(default=0, description="OCR识别置信度")
@@ -191,6 +203,7 @@ class BlacklistHit(BaseModel):
     生产者：MySQLStore.get_blacklist / 工具query_blacklist；
     消费者：AntiFraudResult.blacklist_hits（审计与拒绝理由）。
     """
+
     list_type: str = Field(description="名单类型")
     source: str = Field(description="数据来源")
     matched_on: str = Field(description="命中字段")
@@ -205,6 +218,7 @@ class MultiLoanAssessment(BaseModel):
     生产者：MySQLStore.get_multi_loan（反欺诈Agent证据采集）；
     消费者：反欺诈规则引擎（多头/查询频繁规则）与反欺诈评分。
     """
+
     platform_count: int = Field(default=0, description="借贷平台数")
     query_7d: int = Field(default=0, description="近7日借贷查询次数")
     total_balance: float = Field(default=0, description="在贷总余额（元）")
@@ -218,6 +232,7 @@ class DeviceRiskAssessment(BaseModel):
     生产者：compute_device_risk_score（反欺诈Agent证据采集）；
     消费者：反欺诈规则引擎（设备信号规则）与反欺诈评分。
     """
+
     rooted: bool = False
     emulator: bool = False
     proxy: bool = False
@@ -235,6 +250,7 @@ class GangDetection(BaseModel):
     生产者：FraudGraph.detect_gangs（Neo4j/内存图）；
     消费者：反欺诈Agent（团伙关联规则与评分）、工具detect_gang。
     """
+
     gang_id: Optional[str] = Field(default=None, description="团伙编号")
     component_size: int = Field(default=1, description="关联组件规模")
     relation: str = Field(default="", description="关联关系")
@@ -249,6 +265,7 @@ class SimilarCase(BaseModel):
     生产者：MilvusStore.search_similar；
     消费者：反欺诈Agent（相似欺诈案件规则）。
     """
+
     case_id: str
     similarity: float
     label: str = Field(description="案件标签：fraud/normal")
@@ -263,6 +280,7 @@ class AntiFraudResult(AgentResult):
     消费者：编排器路由、审批Agent（fraud_level一票否决/转人工规则）、
             贷后Agent（HIGH/SEVERE提升贷后风险等级）。
     """
+
     fraud_score: float = Field(description="反欺诈评分(0-100)")
     fraud_level: FraudLevel = Field(description="欺诈风险等级")
     fraud_tags: List[str] = Field(default_factory=list, description="欺诈风险标签")
@@ -283,6 +301,7 @@ class CreditReportSummary(BaseModel):
     生产者：MySQLStore.get_credit_report；
     消费者：信用评估Agent（硬拒绝规则与评分卡特征）。
     """
+
     has_report: bool = True
     first_loan_years: float = Field(default=0, description="首贷距今（年）")
     overdue_m1: int = Field(default=0, description="近24个月M1逾期次数")
@@ -309,6 +328,7 @@ class RepaymentAbility(BaseModel):
     生产者：信用评估Agent（月供系数×金额、已有负债估算）；
     消费者：信用硬拒绝规则（DTI>75%）、审批Agent（负债比复核规则）。
     """
+
     monthly_income: float = 0
     existing_monthly_debt: float = Field(default=0, description="已有月负债")
     new_loan_monthly_payment: float = Field(default=0, description="本笔贷款月供")
@@ -325,6 +345,7 @@ class ScoreCardResult(BaseModel):
     生产者：ScoreCard.evaluate（本地评分卡，PAI云端模型兜底切换）；
     消费者：信用评估Agent（等级/额度倍数）、审批Agent（等级复核规则）。
     """
+
     total_score: int = Field(description="信用评分(0-100)")
     grade: CreditGrade = Field(description="信用等级")
     max_score: int = 100
@@ -340,6 +361,7 @@ class CreditResult(AgentResult):
     消费者：审批Agent（信用分/等级/建议额度入综合风险与额度核定）、
             贷后Agent（信用等级作为贷后风险分级基准）。
     """
+
     credit_score: int = Field(description="信用评分(0-100)")
     credit_grade: CreditGrade = Field(description="信用等级")
     scorecard: ScoreCardResult = Field(description="评分卡明细")
@@ -361,6 +383,7 @@ class ApprovalResult(AgentResult):
     消费者：编排器路由（AUTO_APPROVE/MANUAL_REVIEW→贷后管理）、
             合规Agent（利率/用途合规校验）、决策总控（汇总最终决策）。
     """
+
     decision: ApprovalDecision = Field(description="审批决策")
     approved_amount: Optional[float] = Field(default=None, description="最终额度")
     approved_rate: Optional[float] = Field(default=None, description="最终年化利率(%)")
@@ -383,6 +406,7 @@ class ComplianceIssue(BaseModel):
             征信授权、审计留痕完整性规则）；
     消费者：决策总控（VIOLATION触发一票否决）、合规报告。
     """
+
     rule: str = Field(description="合规规则")
     level: str = Field(description="级别：WARNING / VIOLATION")
     description: str = ""
@@ -398,6 +422,7 @@ class ComplianceResult(AgentResult):
     消费者：编排器路由（不通过→直接决策总控）、
             决策总控（一票否决/合规通过标记）。
     """
+
     passed: bool = Field(description="合规检查是否通过")
     issues: List[ComplianceIssue] = Field(default_factory=list)
     checked_rules: List[str] = Field(default_factory=list, description="已检查的规则清单")
@@ -415,6 +440,7 @@ class PostLoanResult(AgentResult):
             结合Doris资产质量数据）；
     消费者：决策总控（stage_results留痕）、贷后系统（放款后监控执行）。
     """
+
     risk_level: RiskLevel = Field(description="贷后风险分级")
     monitoring_frequency: str = Field(default="", description="监控频率")
     collection_strategy: str = Field(default="", description="催收策略")
@@ -435,6 +461,7 @@ class FinalDecision(BaseModel):
     消费者：AsyncRiskPipeline（COMPLETED终态）、MySQL/MinIO/消息总线
             持久化、跨申请记忆AgentMemory、业务接入层。
     """
+
     model_config = ConfigDict(extra="ignore")
 
     application_id: str = Field(description="申请单号")
@@ -443,10 +470,12 @@ class FinalDecision(BaseModel):
     final_rate: Optional[float] = Field(default=None, description="最终年化利率(%)")
     term_months: Optional[int] = Field(default=None, description="借款期限")
     reasons: List[str] = Field(default_factory=list, description="决策理由链")
-    fraud_score: Optional[float] = Field(default=None,
-                                         description="反欺诈评分(0-100)，未进入反欺诈环节时为None")
-    fraud_tags: List[str] = Field(default_factory=list,
-                                  description="反欺诈命中信号标签（设备/黑名单/多头/团伙等）")
+    fraud_score: Optional[float] = Field(
+        default=None, description="反欺诈评分(0-100)，未进入反欺诈环节时为None"
+    )
+    fraud_tags: List[str] = Field(
+        default_factory=list, description="反欺诈命中信号标签（设备/黑名单/多头/团伙等）"
+    )
     compliance_passed: bool = Field(default=True)
     supplement_notice: Optional[str] = Field(default=None, description="补件提示")
     stage_results: Dict[str, str] = Field(default_factory=dict, description="各环节结论")
@@ -466,6 +495,7 @@ class PipelineContext(BaseModel):
     生产者：orchestrator._initial_state；
     消费者：全部Agent（读写本岗位结果与证据）、编排器路由与总控。
     """
+
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
 
     application: LoanApplication = Field(description="进件申请")
@@ -483,9 +513,7 @@ class PipelineContext(BaseModel):
         """追加审计事件（供合规审计与监管报送）。"""
         from credit_risk_system.core.logger import get_logger
 
-        self.audit_events.append(
-            AuditEvent(agent=agent, layer=layer, level=level, message=message)
-        )
+        self.audit_events.append(AuditEvent(agent=agent, layer=layer, level=level, message=message))
         get_logger("audit").info("[%s][%s] %s", agent, layer, message)
 
 
@@ -500,10 +528,11 @@ class WorkflowState(TypedDict, total=False):
     支持流程中断后从最近检查点恢复(resume)；
     生产者/消费者：orchestrator同步图与异步图的全部节点。
     """
-    application_id: str                  # 申请单号（=检查点thread_id）
-    context: PipelineContext             # 流程上下文（各Agent输出与审计事件）
-    stage: str                           # 当前环节名（dispatch/intake/.../finalize）
-    errors: List[str]                    # 节点执行异常记录（不中断流程，留痕继续）
+
+    application_id: str  # 申请单号（=检查点thread_id）
+    context: PipelineContext  # 流程上下文（各Agent输出与审计事件）
+    stage: str  # 当前环节名（dispatch/intake/.../finalize）
+    errors: List[str]  # 节点执行异常记录（不中断流程，留痕继续）
 
 
 # ============================================================
@@ -516,13 +545,14 @@ class PipelineStats:
     供 GET /api/v1/stats 与压测脚本观测并发处理能力；
     维护者：AsyncRiskPipeline._set/_refresh_stats_counts。
     """
+
     def __init__(self):
-        self.submitted: int = 0        # 累计受理数
-        self.completed: int = 0        # 完成数
-        self.failed: int = 0           # 异常数
-        self.timed_out: int = 0        # 超时数
-        self.in_flight: int = 0        # 当前处理中
-        self.queued: int = 0           # 当前排队中
+        self.submitted: int = 0  # 累计受理数
+        self.completed: int = 0  # 完成数
+        self.failed: int = 0  # 异常数
+        self.timed_out: int = 0  # 超时数
+        self.in_flight: int = 0  # 当前处理中
+        self.queued: int = 0  # 当前排队中
         self.total_elapsed_ms: int = 0
         self.min_elapsed_ms: int = 0
         self.max_elapsed_ms: int = 0
@@ -557,24 +587,26 @@ class PipelineStats:
 
 class StatusPayload(TypedDict, total=False):
     """GET /api/v1/applications/{id} 查询载荷（异步流水线）。"""
-    application_id: str                 # 申请单号
-    status: str                         # ApplicationStatus取值
-    stage: str                          # 当前/最后完成的环节
-    elapsed_ms: int                     # 已耗时（终态为总耗时）
-    error: str                          # 失败/超时原因
-    final_decision: Dict[str, Any]      # 终态时附最终决策（FinalDecision序列化）
+
+    application_id: str  # 申请单号
+    status: str  # ApplicationStatus取值
+    stage: str  # 当前/最后完成的环节
+    elapsed_ms: int  # 已耗时（终态为总耗时）
+    error: str  # 失败/超时原因
+    final_decision: Dict[str, Any]  # 终态时附最终决策（FinalDecision序列化）
     audit_events: List[Dict[str, Any]]  # 终态时附全流程审计事件链（AuditEvent序列化）
 
 
 class PipelineEvent(TypedDict, total=False):
     """SSE事件载荷（AsyncRiskPipeline._emit推送，events队列消费）。"""
-    event: str                          # submitted/processing/stage/completed/failed/timeout
-    application_id: str                 # 申请单号
-    stage: str                          # event=stage时的环节名
-    decision: str                       # event=completed时的最终决策值
-    error: str                          # event=failed/timeout时的原因
-    final_decision: Dict[str, Any]      # event=completed时附最终决策
-    ts: float                           # 事件时间戳
+
+    event: str  # submitted/processing/stage/completed/failed/timeout
+    application_id: str  # 申请单号
+    stage: str  # event=stage时的环节名
+    decision: str  # event=completed时的最终决策值
+    error: str  # event=failed/timeout时的原因
+    final_decision: Dict[str, Any]  # event=completed时附最终决策
+    ts: float  # 事件时间戳
 
 
 # ============================================================
@@ -588,10 +620,11 @@ class EventEnvelope(BaseModel):
     生产者：各Agent与中台（结果事件/决策事件/升级事件）；
     消费者：MessageBus订阅方（Kafka消费线程/内存订阅者）。
     """
+
     event_id: str = Field(default_factory=lambda: uuid4().hex)
-    topic: str                                        # 事件主题
+    topic: str  # 事件主题
     source: str = Field(default="", description="来源Agent")
     application_id: str = Field(default="", description="申请单号")
     event_type: str = Field(default="", description="事件类型")
-    payload: dict = Field(default_factory=dict)       # 事件载荷（结构化输出序列化）
+    payload: dict = Field(default_factory=dict)  # 事件载荷（结构化输出序列化）
     ts: datetime = Field(default_factory=datetime.now)

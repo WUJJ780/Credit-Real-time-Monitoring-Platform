@@ -1,4 +1,5 @@
 """首次初始化与本机账号创建。不接受命令行明文密码。"""
+
 import argparse
 import re
 from getpass import getpass
@@ -30,7 +31,11 @@ def main():
     if args.command == "init" and (directory / "signing.key").exists():
         parser.error("密钥已存在，使用 add 创建账号")
     password = getpass("密码（12～128 位）: ")
-    if not password.strip() or not 12 <= len(password) <= 128 or password != getpass("再次输入密码: "):
+    if (
+        not password.strip()
+        or not 12 <= len(password) <= 128
+        or password != getpass("再次输入密码: ")
+    ):
         parser.error("密码不符合要求或两次输入不一致")
     if args.command == "init":
         try:

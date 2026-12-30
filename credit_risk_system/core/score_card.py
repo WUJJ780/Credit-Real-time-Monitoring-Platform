@@ -4,6 +4,7 @@
 生产环境可替换为阿里PAI部署的机器学习模型（见core/adapters.py的PaiPlatformAdapter），
 评分卡作为离线兜底模型，保证决策不中断。
 """
+
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
 
@@ -15,8 +16,8 @@ from credit_risk_system.models.risk import CreditGrade, ScoreCardResult
 class ScoreFeature:
     name: str
     weight: float
-    bins: Tuple[Tuple[float, Optional[float], float], ...] = ()   # (lo, hi, points)
-    mapping: Dict[str, float] = None                              # 类别型取值映射
+    bins: Tuple[Tuple[float, Optional[float], float], ...] = ()  # (lo, hi, points)
+    mapping: Optional[Dict[str, float]] = None  # 类别型取值映射
 
     def points_of(self, value: Any) -> float:
         if self.mapping:

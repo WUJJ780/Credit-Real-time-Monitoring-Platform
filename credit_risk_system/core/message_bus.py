@@ -5,6 +5,7 @@
   risk.decision      最终决策事件
   risk.alerts        告警升级事件（自动拒绝/人工复核/异常）
 """
+
 import threading
 from abc import ABC, abstractmethod
 from typing import Callable, Dict, List, Optional
@@ -51,8 +52,12 @@ class InMemoryBus(MessageBus):
                 handler(envelope)
             except Exception as e:
                 logger.warning("订阅者处理事件失败: %s", e)
-        logger.debug("事件发布: topic=%s type=%s app=%s",
-                     envelope.topic, envelope.event_type, envelope.application_id)
+        logger.debug(
+            "事件发布: topic=%s type=%s app=%s",
+            envelope.topic,
+            envelope.event_type,
+            envelope.application_id,
+        )
         return True
 
     async def apublish(self, envelope: EventEnvelope) -> bool:
@@ -68,8 +73,8 @@ class KafkaBus(MessageBus):
     """Kafka总线（生产环境，kafka-python）。"""
 
     def __init__(self, bootstrap_servers: str):
-        from kafka import KafkaProducer  # 延迟导入
-        from kafka.errors import NoBrokersAvailable
+        from kafka import KafkaProducer  # type: ignore[import-untyped]  # SDK未提供类型存根
+        from kafka.errors import NoBrokersAvailable  # type: ignore[import-untyped]
 
         self.bootstrap = bootstrap_servers
         try:
@@ -89,9 +94,7 @@ class KafkaBus(MessageBus):
         if not self._available:
             return False
         try:
-            self._producer.send(
-                envelope.topic, envelope.model_dump_json()
-            ).get(timeout=3)
+            self._producer.send(envelope.topic, envelope.model_dump_json()).get(timeout=3)
             return True
         except Exception as e:
             logger.warning("Kafka发布失败: %s", e)

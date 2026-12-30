@@ -25,10 +25,10 @@ description: 在信贷风控系统中新增一个风控岗位Agent（如催收�
 
 ### 2. 实现 Agent 类 —— `credit_risk_system/agents/<name>_agent.py`
 
-继承 `BaseAgent`，实现以下三个核心方法。`build_prompt` 有默认实现，从提示词库按名称获取内容。
+继承 `BaseAgent[CollectionResult]`，实现以下三个核心方法。`build_prompt` 有默认实现，从提示词库按名称获取内容。
 
 ```python
-class CollectionAgent(BaseAgent):
+class CollectionAgent(BaseAgent[CollectionResult]):
     name = "collection_agent"          # 必须唯一，作为提示词库/审计/消息总线键
     role = "催收管理Agent（催收岗）"
     result_model = CollectionResult

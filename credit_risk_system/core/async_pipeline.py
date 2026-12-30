@@ -13,6 +13,7 @@
     status = await pipeline.get_status(app_id)   # 轮询进度
     final  = await pipeline.wait(app_id)         # 等待最终决策
 """
+
 import asyncio
 import time
 from dataclasses import dataclass, field
@@ -49,8 +50,8 @@ class _Record:
     final_decision: Optional[FinalDecision] = None
     audit_events: List[dict] = field(default_factory=list)
     error: str = ""
-    events: list[dict] = field(default_factory=list)
-    subscribers: set[asyncio.Queue] = field(default_factory=set)
+    events: list[PipelineEvent] = field(default_factory=list)
+    subscribers: set[asyncio.Queue[PipelineEvent]] = field(default_factory=set)
 
 
 class AsyncRiskPipeline:
@@ -63,10 +64,12 @@ class AsyncRiskPipeline:
         self._sem = asyncio.Semaphore(max(1, settings.ASYNC_MAX_APPLICATIONS))
         self._stats = PipelineStats()
         self._lock = asyncio.Lock()
-        logger.info("异步流水线初始化完成 | 并发上限=%d | 单笔超时=%ds | LLM并发=%d",
-                    settings.ASYNC_MAX_APPLICATIONS,
-                    settings.PIPELINE_TIMEOUT_SECONDS,
-                    settings.LLM_MAX_CONCURRENCY)
+        logger.info(
+            "异步流水线初始化完成 | 并发上限=%d | 单笔超时=%ds | LLM并发=%d",
+            settings.ASYNC_MAX_APPLICATIONS,
+            settings.PIPELINE_TIMEOUT_SECONDS,
+            settings.LLM_MAX_CONCURRENCY,
+        )
 
     # ----------------------------------------------------------
     # 受理
@@ -90,7 +93,9 @@ class AsyncRiskPipeline:
         app_id = application.application_id
         self._records[app_id] = _Record(application=application, owner_id=owner_id)
         self._stats.submitted += 1
-        self._tasks[app_id] = asyncio.create_task(self._process(app_id), name=f"risk-pipeline-{app_id}")
+        self._tasks[app_id] = asyncio.create_task(
+            self._process(app_id), name=f"risk-pipeline-{app_id}"
+        )
         await self._emit(app_id, {"event": "submitted", "application_id": app_id})
         logger.info("申请单已受理: %s owner=%s", app_id, owner_id)
         return app_id
@@ -99,8 +104,12 @@ class AsyncRiskPipeline:
         """补件必须在锁内复核归属和终态，避免并发确认重复受理。"""
         async with self._lock:
             old = self._visible(application.application_id, owner_id)
-            if (not old or old.status != ApplicationStatus.COMPLETED
-                    or not old.final_decision or old.final_decision.decision.value != "SUPPLEMENT"):
+            if (
+                not old
+                or old.status != ApplicationStatus.COMPLETED
+                or not old.final_decision
+                or old.final_decision.decision.value != "SUPPLEMENT"
+            ):
                 return False
             await self._start(application, old.owner_id)
             return True
@@ -127,23 +136,34 @@ class AsyncRiskPipeline:
                 await self._emit(app_id, {"event": "processing"})
                 last_ctx = await self._run_graph(record.application, app_id)
                 final = last_ctx.final_decision
-                await self._set(record, ApplicationStatus.COMPLETED,
-                                stage="finalize", final_decision=final,
-                                audit_events=[e.model_dump(mode="json")
-                                              for e in last_ctx.audit_events])
-                await self._emit(app_id, {
-                    "event": "completed",
-                    "decision": final.decision.value,
-                    "final_decision": final.model_dump(mode="json"),
-                })
-                logger.info("申请单处理完成: %s | 决策=%s | 耗时=%dms",
-                            app_id, final.decision.value, record.elapsed_ms)
+                if final is None:
+                    raise RuntimeError("流程未生成最终决策")
+                await self._set(
+                    record,
+                    ApplicationStatus.COMPLETED,
+                    stage="finalize",
+                    final_decision=final,
+                    audit_events=[e.model_dump(mode="json") for e in last_ctx.audit_events],
+                )
+                await self._emit(
+                    app_id,
+                    {
+                        "event": "completed",
+                        "decision": final.decision.value,
+                        "final_decision": final.model_dump(mode="json"),
+                    },
+                )
+                logger.info(
+                    "申请单处理完成: %s | 决策=%s | 耗时=%dms",
+                    app_id,
+                    final.decision.value,
+                    record.elapsed_ms,
+                )
                 return final
         except asyncio.TimeoutError:
             await self._set(record, ApplicationStatus.TIMEOUT, error="流程超时")
             await self._emit(app_id, {"event": "timeout"})
-            logger.warning("申请单处理超时: %s（>%ds）",
-                           app_id, settings.PIPELINE_TIMEOUT_SECONDS)
+            logger.warning("申请单处理超时: %s（>%ds）", app_id, settings.PIPELINE_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -153,6 +173,7 @@ class AsyncRiskPipeline:
         finally:
             self._tasks.pop(app_id, None)
             self._maybe_evict()
+        return None
 
     async def _run_graph(self, application: LoanApplication, app_id: str) -> PipelineContext:
         """驱动异步图执行，逐节点更新进度并推送事件。"""
@@ -168,13 +189,16 @@ class AsyncRiskPipeline:
 
         # 单笔超时熔断（wait_for会取消内部任务，LangGraph异步图支持取消）
         await asyncio.wait_for(_drive(), timeout=settings.PIPELINE_TIMEOUT_SECONDS)
-        assert last_ctx is not None, "流程未产生任何节点输出"
+        if last_ctx is None:
+            raise RuntimeError("流程未产生任何节点输出")
         return last_ctx
 
     # ----------------------------------------------------------
     # 查询
     # ----------------------------------------------------------
-    async def get_status(self, application_id: str, *, owner_id: str | None = "") -> Optional[StatusPayload]:
+    async def get_status(
+        self, application_id: str, *, owner_id: str | None = ""
+    ) -> Optional[StatusPayload]:
         """查询申请处理状态（进度+最终决策），载荷结构见StatusPayload。"""
         async with self._lock:
             record = self._visible(application_id, owner_id)
@@ -193,8 +217,9 @@ class AsyncRiskPipeline:
                 info["audit_events"] = list(record.audit_events)
             return info
 
-    async def wait(self, application_id: str, timeout: Optional[float] = None,
-                   *, owner_id: str = "") -> Optional[FinalDecision]:
+    async def wait(
+        self, application_id: str, timeout: Optional[float] = None, *, owner_id: str = ""
+    ) -> Optional[FinalDecision]:
         """等待申请处理完成，返回最终决策（未受理返回None）。"""
         record = self._visible(application_id, owner_id)
         if record is None:
@@ -212,15 +237,18 @@ class AsyncRiskPipeline:
         record = self._visible(application_id, owner_id)
         if record is None:
             return None
-        queue = asyncio.Queue()
+        queue: asyncio.Queue[PipelineEvent] = asyncio.Queue()
         for event in record.events:
             queue.put_nowait(event)
         record.subscribers.add(queue)
         return queue, lambda: record.subscribers.discard(queue)
 
     def record_ids(self, *, owner_id: str | None) -> List[str]:
-        return [key for key, record in self._records.items()
-                if owner_id is None or record.owner_id == owner_id]
+        return [
+            key
+            for key, record in self._records.items()
+            if owner_id is None or record.owner_id == owner_id
+        ]
 
     async def stats(self) -> dict:
         """流水线运行统计。"""
@@ -243,11 +271,16 @@ class AsyncRiskPipeline:
     # ----------------------------------------------------------
     # 内部工具
     # ----------------------------------------------------------
-    async def _set(self, record: _Record, status: Optional[ApplicationStatus],
-                   *, stage: Optional[str] = None,
-                   final_decision: Optional[FinalDecision] = None,
-                   audit_events: Optional[List[dict]] = None,
-                   error: str = "") -> None:
+    async def _set(
+        self,
+        record: _Record,
+        status: Optional[ApplicationStatus],
+        *,
+        stage: Optional[str] = None,
+        final_decision: Optional[FinalDecision] = None,
+        audit_events: Optional[List[dict]] = None,
+        error: str = "",
+    ) -> None:
         async with self._lock:
             if status is not None:
                 record.status = status
@@ -259,8 +292,11 @@ class AsyncRiskPipeline:
                 record.audit_events = list(audit_events)
             if error:
                 record.error = error
-            if status in (ApplicationStatus.COMPLETED, ApplicationStatus.FAILED,
-                          ApplicationStatus.TIMEOUT):
+            if status in (
+                ApplicationStatus.COMPLETED,
+                ApplicationStatus.FAILED,
+                ApplicationStatus.TIMEOUT,
+            ):
                 record.finished_at = time.perf_counter()
                 record.elapsed_ms = int((record.finished_at - record.started_at) * 1000)
                 if status is ApplicationStatus.COMPLETED:
@@ -268,8 +304,11 @@ class AsyncRiskPipeline:
                     lat = record.elapsed_ms
                     self._stats.total_elapsed_ms += lat
                     self._stats.latencies_ms.append(lat)
-                    self._stats.min_elapsed_ms = lat if not self._stats.min_elapsed_ms \
+                    self._stats.min_elapsed_ms = (
+                        lat
+                        if not self._stats.min_elapsed_ms
                         else min(self._stats.min_elapsed_ms, lat)
+                    )
                     self._stats.max_elapsed_ms = max(self._stats.max_elapsed_ms, lat)
                 elif status is ApplicationStatus.FAILED:
                     self._stats.failed += 1
@@ -278,10 +317,10 @@ class AsyncRiskPipeline:
             self._refresh_stats_counts()
 
     def _refresh_stats_counts(self) -> None:
-        in_flight = sum(1 for r in self._records.values()
-                        if r.status is ApplicationStatus.PROCESSING)
-        queued = sum(1 for r in self._records.values()
-                     if r.status is ApplicationStatus.SUBMITTED)
+        in_flight = sum(
+            1 for r in self._records.values() if r.status is ApplicationStatus.PROCESSING
+        )
+        queued = sum(1 for r in self._records.values() if r.status is ApplicationStatus.SUBMITTED)
         self._stats.in_flight = in_flight
         self._stats.queued = queued
 
@@ -299,9 +338,12 @@ class AsyncRiskPipeline:
         """超过跟踪上限后清理最旧的终态记录。"""
         if len(self._records) <= _MAX_TRACKED:
             return
-        finished = [app_id for app_id, r in self._records.items()
-                    if r.status in (ApplicationStatus.COMPLETED, ApplicationStatus.FAILED,
-                                    ApplicationStatus.TIMEOUT)]
+        finished = [
+            app_id
+            for app_id, r in self._records.items()
+            if r.status
+            in (ApplicationStatus.COMPLETED, ApplicationStatus.FAILED, ApplicationStatus.TIMEOUT)
+        ]
         for app_id in finished[: len(self._records) - _MAX_TRACKED]:
             del self._records[app_id]
 

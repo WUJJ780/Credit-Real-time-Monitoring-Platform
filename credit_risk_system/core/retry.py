@@ -7,9 +7,10 @@
 
 层间切换会记录审计事件，供合规审计与监控告警使用。
 """
+
 import asyncio
 import time
-from typing import Any, Callable, List, Sequence, Tuple
+from typing import Any, Callable, Sequence, Tuple
 
 from credit_risk_system.core.exceptions import FallbackExhaustedError
 from credit_risk_system.core.logger import get_logger
@@ -30,7 +31,7 @@ def retry_call(
     *,
     retries: int = 2,
     base_delay: float = 0.3,
-    exceptions: Tuple[type, ...] = (Exception,),
+    exceptions: Tuple[type[Exception], ...] = (Exception,),
     context: str = "",
 ) -> Any:
     """指数退避重试（处理瞬时故障，如LLM超时）。"""
@@ -42,8 +43,14 @@ def retry_call(
         except exceptions as e:  # noqa: PERF203
             last = e
             if attempt < retries:
-                delay = base_delay * (2 ** attempt)
-                logger.warning("[%s] 第%d次调用失败(%s)，%.1fs后重试", context, attempt + 1, e, delay)
+                delay = base_delay * (2**attempt)
+                logger.warning(
+                    "[%s] 第%d次调用失败(%s)，%.1fs后重试",
+                    context,
+                    attempt + 1,
+                    type(e).__name__,
+                    delay,
+                )
                 time.sleep(delay)
     raise last
 
@@ -57,19 +64,23 @@ def run_with_fallback(
     """按序执行兜底层，返回 (结果, 生效层名)；全部失败则抛出。"""
     logger = logger or get_logger("fallback")
     last: Exception = Exception("unknown")
-    total = len(layers)
     for idx, (name, fn) in enumerate(layers, start=1):
         try:
             value = fn()
             if idx > 1:
                 logger.warning(
                     "[%s] 前%d层失败，当前由第%d层「%s」兜底决策",
-                    context, idx - 1, idx, name,
+                    context,
+                    idx - 1,
+                    idx,
+                    name,
                 )
             return FallbackOutcome(value, name)
         except Exception as e:  # 捕获一切异常并降级
             last = e
-            logger.warning("[%s] 第%d层「%s」失败: %s → 降级到下一层", context, idx, name, e)
+            logger.warning(
+                "[%s] 第%d层「%s」失败: %s → 降级到下一层", context, idx, name, type(e).__name__
+            )
     raise FallbackExhaustedError(context, last)
 
 
@@ -94,12 +105,17 @@ async def arun_with_fallback(
             if idx > 1:
                 logger.warning(
                     "[%s] 前%d层失败，当前由第%d层「%s」兜底决策",
-                    context, idx - 1, idx, name,
+                    context,
+                    idx - 1,
+                    idx,
+                    name,
                 )
             return FallbackOutcome(value, name)
         except Exception as e:  # 捕获一切异常并降级
             last = e
-            logger.warning("[%s] 第%d层「%s」失败: %s → 降级到下一层", context, idx, name, e)
+            logger.warning(
+                "[%s] 第%d层「%s」失败: %s → 降级到下一层", context, idx, name, type(e).__name__
+            )
     raise FallbackExhaustedError(context, last)
 
 
@@ -110,6 +126,7 @@ def three_layer(name: str, secondary: Callable, tertiary: Callable):
     :param secondary: 规则引擎决策函数，签名 fn(ctx, evidence) -> AgentResult
     :param tertiary: 默认兜底函数，签名 fn(ctx, evidence) -> AgentResult
     """
+
     def decorator(primary: Callable):
         def wrapper(self, ctx, evidence):
             outcome = run_with_fallback(
@@ -122,5 +139,7 @@ def three_layer(name: str, secondary: Callable, tertiary: Callable):
                 logger=get_logger(name),
             )
             return outcome
+
         return wrapper
+
     return decorator

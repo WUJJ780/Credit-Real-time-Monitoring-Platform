@@ -4,6 +4,7 @@
    以申请单号作为thread_id，支持流程中断恢复与状态审计。
 2. AgentMemory: 跨申请的记忆（存量客户识别、历史决策查询）。
 """
+
 import threading
 from typing import Dict, Optional
 

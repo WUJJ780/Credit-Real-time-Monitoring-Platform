@@ -5,10 +5,10 @@
 输出：ComplianceResult（合规报告 + 整改提示）。
 合规违规（VIOLATION级）由风控中台一票否决。
 """
-from typing import Any, ClassVar, Dict
+
+from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
-from credit_risk_system.config import risk_strategy as rs
 from credit_risk_system.core.rule_engine import get_rule_engine
 from credit_risk_system.models.risk import (
     AgentStatus,
@@ -29,7 +29,7 @@ _REMEDIATIONS = {
 }
 
 
-class ComplianceAgent(BaseAgent):
+class ComplianceAgent(BaseAgent[ComplianceResult]):
     name = "compliance_agent"
     role = "合规审计Agent（合规岗）"
     result_model = ComplianceResult
@@ -43,8 +43,7 @@ class ComplianceAgent(BaseAgent):
         app = ctx.application
         return {
             "annual_rate": approval.approved_rate if approval else None,
-            "decision": (approval.decision.value if approval and approval.decision
-                         else "PENDING"),
+            "decision": (approval.decision.value if approval and approval.decision else "PENDING"),
             "has_reasons": bool(approval and approval.reasons),
             "audit_count": len(ctx.audit_events),
             "purpose": app.loan_request.purpose.value,
@@ -93,7 +92,9 @@ class ComplianceAgent(BaseAgent):
         return ComplianceResult(
             status=AgentStatus.PASS,
             next_action=NextAction.CONTINUE,
-            summary=f"合规检查通过（{len(issues)}项提示）" if issues else "合规检查通过（无提示项）",
+            summary=f"合规检查通过（{len(issues)}项提示）"
+            if issues
+            else "合规检查通过（无提示项）",
             detail="；".join(w.description for w in warnings) if warnings else "全部合规规则满足",
             passed=True,
             issues=issues,
@@ -111,8 +112,14 @@ class ComplianceAgent(BaseAgent):
             summary="合规系统异常，转人工合规岗复核",
             detail="LLM与规则引擎均不可用，保守策略视为不合规",
             passed=False,
-            issues=[ComplianceIssue(rule="系统异常", level="WARNING",
-                                    description="合规检查系统不可用", remediation="人工复核")],
+            issues=[
+                ComplianceIssue(
+                    rule="系统异常",
+                    level="WARNING",
+                    description="合规检查系统不可用",
+                    remediation="人工复核",
+                )
+            ],
             checked_rules=[],
             report_ref=f"COMP-{ctx.application.application_id}",
         )

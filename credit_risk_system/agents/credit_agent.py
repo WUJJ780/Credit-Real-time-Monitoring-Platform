@@ -4,7 +4,8 @@
 信用评分卡模型、收入负债比测算、额度初判。
 输出：CreditResult（信用评分 + 额度初判）。
 """
-from typing import Any, ClassVar, Dict
+
+from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
 from credit_risk_system.config import risk_strategy as rs
@@ -30,7 +31,7 @@ def monthly_payment_factor(annual_rate: float, term_months: int) -> float:
     return monthly / (1 - (1 + monthly) ** (-term_months))
 
 
-class CreditAgent(BaseAgent):
+class CreditAgent(BaseAgent[CreditResult]):
     name = "credit_agent"
     role = "信用评估Agent（风控岗）"
     result_model = CreditResult
@@ -113,26 +114,32 @@ class CreditAgent(BaseAgent):
         income_multiple = rs.INCOME_MULTIPLES.get(grade.value, 0)
         # 按等级重新定价后计算月供约束下的最大可贷本金
         final_rate = rs.LPR_1Y + rs.GRADE_SPREADS.get(grade.value, 5.0)
-        allowed_payment = max(0.0, app.applicant.monthly_income * rs.DTI_CAP
-                              - ability.existing_monthly_debt)
+        allowed_payment = max(
+            0.0, app.applicant.monthly_income * rs.DTI_CAP - ability.existing_monthly_debt
+        )
         factor = monthly_payment_factor(final_rate, app.loan_request.term_months)
         payment_capped = allowed_payment / factor if factor else 0.0
-        suggested = min(app.loan_request.amount,
-                        app.applicant.monthly_income * income_multiple,
-                        payment_capped)
+        suggested = min(
+            app.loan_request.amount, app.applicant.monthly_income * income_multiple, payment_capped
+        )
         suggested = int(suggested // 10000 * 10000) if suggested >= 10000 else int(suggested)
 
         ability.dti_cap = rs.DTI_CAP
         ability.assessment = (
             f"月供{ability.new_loan_monthly_payment:.0f}元，收入负债比{ability.dti:.1%}"
-            f"（上限{rs.DTI_CAP:.0%}）")
+            f"（上限{rs.DTI_CAP:.0%}）"
+        )
 
         # 硬性信用拒绝规则
-        facts = self._facts(ctx, evidence,
-                            overdue_m3=report.overdue_m3, overdue_m2=report.overdue_m2,
-                            dti=ability.dti, grade=grade.value)
-        violations = [r for r in get_rule_engine("credit").evaluate(facts)
-                      if r.triggered]
+        facts = self._facts(
+            ctx,
+            evidence,
+            overdue_m3=report.overdue_m3,
+            overdue_m2=report.overdue_m2,
+            dti=ability.dti,
+            grade=grade.value,
+        )
+        violations = [r for r in get_rule_engine("credit").evaluate(facts) if r.triggered]
         if violations:
             return CreditResult(
                 status=AgentStatus.REJECT,
@@ -179,8 +186,7 @@ class CreditAgent(BaseAgent):
             detail="LLM与规则引擎均不可用，按保守策略转人工",
             credit_score=0,
             credit_grade=CreditGrade.E,
-            scorecard=ScoreCardResult(total_score=0, grade=CreditGrade.E,
-                                      model_version="fallback"),
+            scorecard=ScoreCardResult(total_score=0, grade=CreditGrade.E, model_version="fallback"),
             repayment_ability=RepaymentAbility(assessment="人工核定"),
             credit_report=CreditReportSummary(has_report=False),
             suggested_max_amount=0,

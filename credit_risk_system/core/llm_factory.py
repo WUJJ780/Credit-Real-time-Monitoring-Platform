@@ -8,20 +8,21 @@
 （上限LLM_MAX_CONCURRENCY），异步流水线中所有ainvoke持有该信号量，
 保护大模型服务不被高并发打爆。
 """
+
 import threading
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+from pydantic import SecretStr
 
 from credit_risk_system.config.settings import settings
 from credit_risk_system.core.logger import get_logger
 
-try:
+if TYPE_CHECKING:
     from langchain_openai import ChatOpenAI
-except ImportError:  # 未安装langchain-openai时降级
-    ChatOpenAI = None
 
 logger = get_logger("llm_factory")
 _lock = threading.Lock()
-_llm_instance = None
+_llm_instance: Optional["ChatOpenAI"] = None
 _llm_inited = False
 
 
@@ -36,25 +37,24 @@ def get_llm(force_reload: bool = False) -> Optional["ChatOpenAI"]:
             logger.info("未配置LLM_API_KEY，Agent将以「规则引擎」层决策（离线模式）")
             _llm_instance = None
             return None
-        if ChatOpenAI is None:
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
             logger.warning("未安装langchain-openai，无法创建LLM客户端")
             _llm_instance = None
             return None
         try:
-            kwargs = {
-                "model": settings.LLM_MODEL,
-                "api_key": settings.LLM_API_KEY,
-                "temperature": settings.LLM_TEMPERATURE,
-                "timeout": 60,
-                "max_retries": 1,
-            }
-            if settings.LLM_BASE_URL:
-                kwargs["base_url"] = settings.LLM_BASE_URL
-            _llm_instance = ChatOpenAI(**kwargs)
-            logger.info("LLM客户端初始化完成: model=%s base_url=%s",
-                        settings.LLM_MODEL, settings.LLM_BASE_URL or "(默认)")
+            _llm_instance = ChatOpenAI(
+                model=settings.LLM_MODEL,
+                api_key=SecretStr(settings.LLM_API_KEY),
+                temperature=settings.LLM_TEMPERATURE,
+                timeout=60,
+                max_retries=1,
+                base_url=settings.LLM_BASE_URL or None,
+            )
+            logger.info("LLM客户端初始化完成: model=%s", settings.LLM_MODEL)
         except Exception as e:  # 配置错误不阻塞主流程
-            logger.error("LLM客户端初始化失败: %s", e)
+            logger.error("LLM客户端初始化失败: %s", type(e).__name__)
             _llm_instance = None
         return _llm_instance
 
