@@ -16,7 +16,7 @@
 
 ## 现有执行机制与必须守住的条件
 
-[BaseAgent](../credit_risk_system/agents/base_agent.py) 先采集证据，再按模型、规则、默认策略顺序尝试决策。前一层成功时后层可能不会运行。证据采集在该降级链之前，必须单独测试采集异常。[中台](../credit_risk_system/agents/middle_platform_agent.py) 由代码受理和汇总，RAG 问答另见[助手规范](rag-standard.md)。
+[BaseAgent](../credit_risk_system/agents/base_agent.py) 先采集证据，再按模型、规则、默认策略顺序尝试决策。前一层成功时后层可能不会运行。证据采集在该降级链之前，必须单独测试采集异常。[中台](../credit_risk_system/agents/middle_platform_agent.py) 由代码受理和汇总，使用独立的 `dispatch/finalize` 接口。普通岗位通过 `BaseAgent[具体输出模型]` 将同步、异步返回值与状态字段绑定。RAG 问答另见[助手规范](rag-standard.md)。
 
 **新增或修改的关键审批路径，必须通过独立的确定性检查验证强制约束。** 模型给出的结构合法、提示词写有应遵守的规则，都不足以证明业务校验通过。关键证据不足、授权不成立、合规不可用或结论冲突时，不得自动放行。具体转人工、拒绝或补件结论按批准的策略实现。
 

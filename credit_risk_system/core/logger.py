@@ -1,4 +1,5 @@
 """统一日志：控制台 + 文件双输出，UTF-8编码。"""
+
 import logging
 import sys
 
@@ -17,15 +18,15 @@ def _configure() -> None:
     )
     # 控制台输出（兼容Windows GBK控制台）
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+    except (OSError, ValueError, TypeError):
         pass
     stream = logging.StreamHandler(sys.stdout)
     stream.setFormatter(fmt)
     # 文件输出（审计留痕）
-    file_handler = logging.FileHandler(
-        settings.LOG_DIR / "credit_risk.log", encoding="utf-8"
-    )
+    file_handler = logging.FileHandler(settings.LOG_DIR / "credit_risk.log", encoding="utf-8")
     file_handler.setFormatter(fmt)
 
     root = logging.getLogger("credit_risk_system")

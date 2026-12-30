@@ -7,6 +7,7 @@
   - 检索结果供 RAGAgent 使用：未配置LLM时直接返回知识原文（模板化回答），
     配置LLM后作为上下文注入生成式回答。
 """
+
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,13 +47,14 @@ def _expand_query(query: str) -> str:
 def _bigrams(text: str) -> set:
     """字符二元组集合（中文无空格分词，bigram是轻量可靠的近似）。"""
     cleaned = _CLEAN_RE.sub("", text.lower())
-    grams = {cleaned[i:i + 2] for i in range(len(cleaned) - 1)}
+    grams = {cleaned[i : i + 2] for i in range(len(cleaned) - 1)}
     return grams or {cleaned}
 
 
 @dataclass(frozen=True)
 class Chunk:
     """知识切片：标题 + 正文 + 来源文件。"""
+
     title: str
     content: str
     source: str
@@ -73,7 +75,7 @@ class RagStore:
     def __init__(self, directory: Optional[Path] = None):
         self.directory = Path(directory) if directory else KNOWLEDGE_DIR
         self.chunks: List[Chunk] = []
-        self._index: List[set] = []          # 与chunks同序的bigram集合
+        self._index: List[set] = []  # 与chunks同序的bigram集合
         self._load()
 
     # ----------------------------------------------------------
@@ -85,8 +87,11 @@ class RagStore:
             return
         for md in sorted(self.directory.glob("*.md")):
             self._load_file(md)
-        logger.info("RAG知识库加载完成: %d篇文档 -> %d个知识切片",
-                    len(set(c.source for c in self.chunks)), len(self.chunks))
+        logger.info(
+            "RAG知识库加载完成: %d篇文档 -> %d个知识切片",
+            len(set(c.source for c in self.chunks)),
+            len(self.chunks),
+        )
 
     def _load_file(self, path: Path) -> None:
         """按 Markdown 标题切块：一级标题为文档名（并入每块索引），## 为切片标题。"""
@@ -99,8 +104,7 @@ class RagStore:
             nonlocal current_title
             content = "\n".join(buffer).strip()
             if content:
-                self.chunks.append(Chunk(title=current_title, content=content,
-                                         source=path.name))
+                self.chunks.append(Chunk(title=current_title, content=content, source=path.name))
                 # 文档标题（如「信贷产品介绍」）参与索引，提升整篇召回
                 self._index.append(_bigrams(f"{doc_title} {current_title} {content}"))
             buffer.clear()
@@ -120,8 +124,9 @@ class RagStore:
     # ----------------------------------------------------------
     # 检索
     # ----------------------------------------------------------
-    def retrieve(self, query: str, top_k: int = 2,
-                 min_score: float = 0.10) -> List[Tuple[float, Chunk]]:
+    def retrieve(
+        self, query: str, top_k: int = 2, min_score: float = 0.10
+    ) -> List[Tuple[float, Chunk]]:
         """检索与query最相关的知识切片，返回[(得分, 切片)]，按得分降序。
 
         计分：查询覆盖率（查询的bigram中有多少比例被切片命中）+
@@ -139,7 +144,7 @@ class RagStore:
             if not inter:
                 continue
             cover = inter / base
-            if q & _bigrams(chunk.title):      # 标题命中加权
+            if q & _bigrams(chunk.title):  # 标题命中加权
                 cover = min(1.0, cover + 0.3)
             if cover >= min_score:
                 scored.append((cover, chunk))
@@ -152,8 +157,7 @@ class RagStore:
 
     def stats(self) -> Dict[str, int]:
         """知识库统计。"""
-        return {"files": len({c.source for c in self.chunks}),
-                "chunks": len(self.chunks)}
+        return {"files": len({c.source for c in self.chunks}), "chunks": len(self.chunks)}
 
 
 # 单例

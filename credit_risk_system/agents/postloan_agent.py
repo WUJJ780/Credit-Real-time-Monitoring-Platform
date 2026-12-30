@@ -4,7 +4,8 @@
 资产质量分析（Doris）、风险迁徙计算。
 输出：PostLoanResult（贷后风险分级 + 催收方案）。
 """
-from typing import Any, ClassVar, Dict
+
+from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
 from credit_risk_system.config import risk_strategy as rs
@@ -18,7 +19,7 @@ from credit_risk_system.models.risk import (
 )
 
 
-class PostLoanAgent(BaseAgent):
+class PostLoanAgent(BaseAgent[PostLoanResult]):
     name = "postloan_agent"
     role = "贷后管理Agent（贷后岗）"
     result_model = PostLoanResult
@@ -30,6 +31,8 @@ class PostLoanAgent(BaseAgent):
     def collect_evidence(self, ctx: PipelineContext) -> Dict[str, Any]:
         credit = ctx.credit_result
         antifraud = ctx.antifraud_result
+        if credit is None:
+            raise ValueError("贷后管理缺少信用评估结果")
         grade = credit.credit_grade.value
 
         # 贷后风险分级：信用等级为基准，反欺诈HIGH提升一级
@@ -65,9 +68,11 @@ class PostLoanAgent(BaseAgent):
             status=AgentStatus.PASS,
             next_action=NextAction.FINALIZE,
             summary=f"贷后风险等级{level.value}，采用「{plan['strategy']}」方案",
-            detail=(f"监控频率{plan['frequency']}；该等级历史30天逾期率"
-                    f"{asset.get('delinquency30', 0):.1%}、90天逾期率"
-                    f"{asset.get('delinquency90', 0):.1%}"),
+            detail=(
+                f"监控频率{plan['frequency']}；该等级历史30天逾期率"
+                f"{asset.get('delinquency30', 0):.1%}、90天逾期率"
+                f"{asset.get('delinquency90', 0):.1%}"
+            ),
             risk_level=level,
             monitoring_frequency=plan["frequency"],
             collection_strategy=plan["strategy"],

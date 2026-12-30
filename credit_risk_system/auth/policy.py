@@ -1,6 +1,8 @@
 """服务端权限表。JWT 不携带角色，使用数据库中的实时权限。"""
+
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 Role = Literal["applicant", "analyst", "auditor", "admin"]
 _SELF = {"read", "submit", "supplement", "chat"}
@@ -29,11 +31,16 @@ class Principal:
         return None if self.can("read_all") else self.user_id
 
     def public(self) -> dict:
-        return {"id": self.user_id, "username": self.username, "role": self.role,
-                "permissions": sorted(PERMISSIONS[self.role]), "session_id": self.sid}
+        return {
+            "id": self.user_id,
+            "username": self.username,
+            "role": self.role,
+            "permissions": sorted(PERMISSIONS[self.role]),
+            "session_id": self.sid,
+        }
 
 
-def visible_payload(payload: dict, user: Principal) -> dict:
+def visible_payload(payload: Mapping[str, Any], user: Principal) -> dict:
     """详情、列表和 SSE 使用同一套签出字段。禁止泄露内部风控信号和异常。"""
     result = dict(payload)
     if result.get("error"):
@@ -42,7 +49,14 @@ def visible_payload(payload: dict, user: Principal) -> dict:
         return result
     result.pop("audit_events", None)
     if result.get("final_decision"):
-        safe = ("application_id", "decision", "final_amount", "final_rate",
-                "term_months", "supplement_notice", "decided_at")
+        safe = (
+            "application_id",
+            "decision",
+            "final_amount",
+            "final_rate",
+            "term_months",
+            "supplement_notice",
+            "decided_at",
+        )
         result["final_decision"] = {k: v for k, v in result["final_decision"].items() if k in safe}
     return result

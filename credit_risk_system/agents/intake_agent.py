@@ -3,7 +3,8 @@
 核心能力：资料完整性校验、身份核验（三要素）、OCR识别、基础准入规则校验。
 输出：IntakeResult（通过/拒绝/补件）。
 """
-from typing import Any, ClassVar, Dict
+
+from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
 from credit_risk_system.config import risk_strategy as rs
@@ -18,7 +19,7 @@ from credit_risk_system.models.risk import (
 )
 
 
-class IntakeAgent(BaseAgent):
+class IntakeAgent(BaseAgent[IntakeResult]):
     name = "intake_agent"
     role = "进件审核Agent（初审岗）"
     result_model = IntakeResult
@@ -33,14 +34,14 @@ class IntakeAgent(BaseAgent):
         ocr = get_ocr_adapter()
 
         # OCR识别全部影像资料
-        ocr_results = {doc.doc_type.value: ocr.recognize(doc.file_key)
-                       for doc in app.documents}
+        ocr_results = {doc.doc_type.value: ocr.recognize(doc.file_key) for doc in app.documents}
         confidences = [r["confidence"] for r in ocr_results.values()]
         ocr_confidence = min(confidences) if confidences else 0.0
 
         # 三要素核验
         identity_verified = store.verify_identity(
-            app.applicant.name, app.applicant.id_number, app.applicant.phone)
+            app.applicant.name, app.applicant.id_number, app.applicant.phone
+        )
 
         # 资料完整性
         uploaded = {doc.doc_type for doc in app.documents if doc.uploaded}
@@ -73,9 +74,15 @@ class IntakeAgent(BaseAgent):
         warnings = [r["name"] for r in triggered if r["severity"] == "WARNING"]
         rules_triggered = [r["name"] for r in triggered]
 
-        completeness = round(sum(
-            rs.DOC_WEIGHTS[d] for d in rs.REQUIRED_DOCS
-            if d.value not in evidence["missing_docs"]) / 1.0, 1)
+        completeness = round(
+            sum(
+                rs.DOC_WEIGHTS[d]
+                for d in rs.REQUIRED_DOCS
+                if d.value not in evidence["missing_docs"]
+            )
+            / 1.0,
+            1,
+        )
         missing = evidence["missing_docs"]
 
         if violations:
@@ -108,7 +115,8 @@ class IntakeAgent(BaseAgent):
             status=AgentStatus.PASS,
             next_action=NextAction.CONTINUE,
             summary=f"进件审核通过（完整度{completeness}分，三要素{'通过' if evidence['identity_verified'] else '不通过'}）",
-            detail=f"OCR置信度{evidence['ocr_confidence']}" + ("；" + "；".join(warnings) if warnings else ""),
+            detail=f"OCR置信度{evidence['ocr_confidence']}"
+            + ("；" + "；".join(warnings) if warnings else ""),
             completeness_score=completeness,
             identity_verified=evidence["identity_verified"],
             ocr_confidence=evidence["ocr_confidence"],
@@ -126,8 +134,11 @@ class IntakeAgent(BaseAgent):
         if remote is not None:
             return [r for r in remote if r.get("triggered")]
         results = get_rule_engine("intake").evaluate(facts)
-        return [{"name": r.rule.name, "severity": r.rule.severity, "message": r.rule.message}
-                for r in results if r.triggered]
+        return [
+            {"name": r.rule.name, "severity": r.rule.severity, "message": r.rule.message}
+            for r in results
+            if r.triggered
+        ]
 
     # ----------------------------------------------------------
     # 默认兜底（保守：转人工初审）

@@ -14,6 +14,7 @@
     GET  /api/v1/stats                        流水线运行统计（吞吐/耗时分位）
     GET  /healthz                             健康检查
 """
+
 import asyncio
 import json
 from contextlib import asynccontextmanager
@@ -45,9 +46,11 @@ _TERMINAL_EVENTS = ("completed", "failed", "timeout")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _app.state.auth = await asyncio.to_thread(AuthStore, auth_directory())
-    logger.info("风控异步服务启动 | 决策模式=%s | 端口=%d",
-                "LLM推理+规则引擎" if settings.llm_enabled else "规则引擎（离线）",
-                settings.SERVER_PORT)
+    logger.info(
+        "风控异步服务启动 | 决策模式=%s | 端口=%d",
+        "LLM推理+规则引擎" if settings.llm_enabled else "规则引擎（离线）",
+        settings.SERVER_PORT,
+    )
     yield
     await pipeline.shutdown()
 
@@ -67,7 +70,13 @@ async def protect_responses(request: Request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
-    if request.url.path in {"/", "/submit", "/chat", "/login", "/account"} or request.url.path.startswith("/frontend/"):
+    if request.url.path in {
+        "/",
+        "/submit",
+        "/chat",
+        "/login",
+        "/account",
+    } or request.url.path.startswith("/frontend/"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -136,8 +145,9 @@ async def accept(applications: List[LoanApplication], user: Principal, db: AuthS
 
 
 @app.post("/api/v1/applications", status_code=202)
-async def submit_application(application: LoanApplication, db: Database,
-                             user: Principal = Depends(require("submit"))) -> dict:
+async def submit_application(
+    application: LoanApplication, db: Database, user: Principal = Depends(require("submit"))
+) -> dict:
     """受理贷款申请：立即返回202，后台asyncio.Task异步处理（幂等）。"""
     [app_id] = await accept([application], user, db)
     return {
@@ -149,15 +159,18 @@ async def submit_application(application: LoanApplication, db: Database,
 
 
 @app.post("/api/v1/applications/batch", status_code=202)
-async def submit_batch(applications: List[LoanApplication], db: Database,
-                       user: Principal = Depends(require("batch"))) -> dict:
+async def submit_batch(
+    applications: List[LoanApplication], db: Database, user: Principal = Depends(require("batch"))
+) -> dict:
     """批量受理：并发提交多个申请。"""
     app_ids = await accept(applications, user, db)
     return {"accepted": len(app_ids), "application_ids": app_ids}
 
 
 @app.get("/api/v1/applications/{application_id}")
-async def get_application_status(application_id: str, user: Principal = Depends(require("read"))) -> dict:
+async def get_application_status(
+    application_id: str, user: Principal = Depends(require("read"))
+) -> dict:
     """查询申请处理状态（SUBMITTED/PROCESSING/COMPLETED/FAILED/TIMEOUT）。"""
     status = await pipeline.get_status(application_id, owner_id=user.read_scope)
     if status is None:
@@ -173,7 +186,7 @@ async def list_applications(
     """列表最近受理的申请（含状态与耗时），total为当前可见总数。"""
     ids = pipeline.record_ids(owner_id=user.read_scope)
     items = []
-    for app_id in reversed(ids):      # 最新受理在前
+    for app_id in reversed(ids):  # 最新受理在前
         info = await pipeline.get_status(app_id, owner_id=user.read_scope)
         if info is not None:
             items.append(visible_payload(info, user))
@@ -184,7 +197,9 @@ async def list_applications(
 
 @app.get("/api/v1/applications/{application_id}/events")
 async def stream_events(
-    application_id: str, db: Database, user: Principal = Depends(require("read")),
+    application_id: str,
+    db: Database,
+    user: Principal = Depends(require("read")),
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
 ) -> StreamingResponse:
     """SSE实时推送处理进度（stage/completed/failed事件）。"""
@@ -216,9 +231,11 @@ async def stream_events(
         finally:
             unsubscribe()
 
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ============================================================
@@ -226,12 +243,19 @@ async def stream_events(
 # ============================================================
 class ChatRequest(BaseModel):
     """对话请求：会话内多轮（session_id保持不变即可记住上下文）。"""
-    session_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$", description="会话ID（前端生成并保持）")
+
+    session_id: str = Field(
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="会话ID（前端生成并保持）",
+    )
     message: str = Field(max_length=4000, description="用户消息")
 
 
 class SupplementRequest(BaseModel):
     """补件请求：补齐后的完整资料清单（覆盖原申请的资料）。"""
+
     documents: List[Document] = Field(description="补齐后的资料清单")
 
 
@@ -249,12 +273,16 @@ async def chat(req: ChatRequest, user: Principal = Depends(require("chat"))) -> 
 @app.get("/api/v1/chat/history/{session_id}")
 async def chat_history(session_id: str, user: Principal = Depends(require("chat"))) -> dict:
     """获取会话历史：前端刷新/重开页面后恢复多轮对话上下文。"""
-    return {"session_id": session_id, "history": rag_agent.get_history(session_id, owner_id=user.user_id)}
+    return {
+        "session_id": session_id,
+        "history": rag_agent.get_history(session_id, owner_id=user.user_id),
+    }
 
 
 @app.post("/api/v1/applications/{application_id}/supplement", status_code=202)
-async def supplement_application(application_id: str, body: SupplementRequest,
-                                 user: Principal = Depends(require("supplement"))) -> dict:
+async def supplement_application(
+    application_id: str, body: SupplementRequest, user: Principal = Depends(require("supplement"))
+) -> dict:
     """补件重新受理：以补齐后的资料清单重新跑完整风控流程。
 
     仅当原申请为SUPPLEMENT终态时允许（其他终态直接拒绝）。
@@ -278,11 +306,17 @@ async def supplement_application(application_id: str, body: SupplementRequest,
 # ============================================================
 @app.post("/api/v1/demo", status_code=202)
 async def submit_demo_cases(
-    db: Database, user: Principal = Depends(require("demo")),
-    cases: Optional[str] = Query(default=None,
-                                 description="逗号分隔: normal,fraud,review,supplement,compliance（默认全部）"),
-    times: int = Query(default=1, ge=1, le=500,
-                       description="每案例生成变体数量（>1时批量模拟高并发，变体唯一单号/设备）"),
+    db: Database,
+    user: Principal = Depends(require("demo")),
+    cases: Optional[str] = Query(
+        default=None, description="逗号分隔: normal,fraud,review,supplement,compliance（默认全部）"
+    ),
+    times: int = Query(
+        default=1,
+        ge=1,
+        le=500,
+        description="每案例生成变体数量（>1时批量模拟高并发，变体唯一单号/设备）",
+    ),
 ) -> dict:
     """批量受理内置演示案例（同一案例重复提交幂等返回已受理）。
 
@@ -314,8 +348,7 @@ async def submit_demo_cases(
         for c in selected:
             batch.append(_variant(all_cases[c], f"{batch_id}-{i:04d}"))
     app_ids = await accept(batch, user, db)
-    return {"accepted": len(app_ids), "cases": selected, "times": times,
-            "application_ids": app_ids}
+    return {"accepted": len(app_ids), "cases": selected, "times": times, "application_ids": app_ids}
 
 
 def _variant(template: LoanApplication, uid: str) -> LoanApplication:

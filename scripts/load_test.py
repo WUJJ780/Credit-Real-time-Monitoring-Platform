@@ -7,6 +7,7 @@
 原理：以演示案例为模板批量生成独立申请单（唯一申请单号/申请人/设备），
 httpx.AsyncClient 并发提交后轮询状态直至终态，汇总端到端耗时分布。
 """
+
 import argparse
 import asyncio
 import os
@@ -53,8 +54,9 @@ async def _submit_one(client: httpx.AsyncClient, app) -> str:
     return resp.json()["application_id"]
 
 
-async def _poll_until_done(client: httpx.AsyncClient, app_id: str,
-                           poll_interval: float = 0.05) -> dict:
+async def _poll_until_done(
+    client: httpx.AsyncClient, app_id: str, poll_interval: float = 0.05
+) -> dict:
     while True:
         resp = await client.get(f"/api/v1/applications/{app_id}")
         resp.raise_for_status()
@@ -66,8 +68,9 @@ async def _poll_until_done(client: httpx.AsyncClient, app_id: str,
 
 async def run_load(base_url: str, total: int, concurrency: int) -> None:
     target = urlsplit(base_url)
-    if target.scheme != "https" and not (target.scheme == "http" and target.hostname in
-                                         {"127.0.0.1", "::1", "localhost"}):
+    if target.scheme != "https" and not (
+        target.scheme == "http" and target.hostname in {"127.0.0.1", "::1", "localhost"}
+    ):
         raise SystemExit("远程压测需使用 HTTPS")
     token = os.getenv("CREDIT_ACCESS_TOKEN")
     if not token:
@@ -94,13 +97,13 @@ async def run_load(base_url: str, total: int, concurrency: int) -> None:
             decision = (status.get("final_decision") or {}).get("decision", "-")
             async with counter_lock:
                 counter += 1
-                print(f"  [{counter}/{total}] {app_id} -> {decision} "
-                      f"({elapsed:.0f}ms)", flush=True)
+                print(f"  [{counter}/{total}] {app_id} -> {decision} ({elapsed:.0f}ms)", flush=True)
 
     t_start = time.perf_counter()
     # trust_env=False: 压测本机服务时不走系统代理（避免代理回502）
-    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=120.0, limits=limits,
-                                 trust_env=False) as client:
+    async with httpx.AsyncClient(
+        base_url=base_url, headers=headers, timeout=120.0, limits=limits, trust_env=False
+    ) as client:
         profile = await client.get("/api/v1/auth/me")
         profile.raise_for_status()
         if not {"submit", "stats"}.issubset(profile.json()["permissions"]):
@@ -110,18 +113,26 @@ async def run_load(base_url: str, total: int, concurrency: int) -> None:
 
     print()
     print("=" * 72)
-    print(f"  压测完成 | 总数={total} | 并发={concurrency} | "
-          f"总耗时={wall:.1f}s | 吞吐={total / wall:.1f} 笔/秒")
+    print(
+        f"  压测完成 | 总数={total} | 并发={concurrency} | "
+        f"总耗时={wall:.1f}s | 吞吐={total / wall:.1f} 笔/秒"
+    )
     print("-" * 72)
     if results:
         sorted_ms = sorted(results)
-        pct = lambda p: sorted_ms[min(len(sorted_ms) - 1, int(len(sorted_ms) * p))]
-        print(f"  端到端耗时: avg={statistics.mean(results):.0f}ms "
-              f"| p50={pct(0.50)}ms | p90={pct(0.90)}ms | p99={pct(0.99)}ms "
-              f"| max={max(results):.0f}ms")
+
+        def pct(p: float) -> float:
+            return sorted_ms[min(len(sorted_ms) - 1, int(len(sorted_ms) * p))]
+
+        print(
+            f"  端到端耗时: avg={statistics.mean(results):.0f}ms "
+            f"| p50={pct(0.50)}ms | p90={pct(0.90)}ms | p99={pct(0.99)}ms "
+            f"| max={max(results):.0f}ms"
+        )
     print(f"  终态分布: {decisions}")
-    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=10.0,
-                                 trust_env=False) as client:
+    async with httpx.AsyncClient(
+        base_url=base_url, headers=headers, timeout=10.0, trust_env=False
+    ) as client:
         response = await client.get("/api/v1/stats")
         response.raise_for_status()
         stats = response.json()

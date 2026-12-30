@@ -14,9 +14,10 @@
 双模式：未配置LLM时走规则意图+模板化回答（离线可用）；
 配置LLM后检索结果作为上下文注入生成式回答（回答不编造、以知识库为准）。
 """
+
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from credit_risk_system.config import risk_strategy as rs
 from credit_risk_system.core.logger import get_logger
@@ -33,17 +34,28 @@ _DOC_MENTION_RE = re.compile("|".join(sorted(DOC_NAMES, key=len, reverse=True)))
 _APP_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9_-]{5,79}(?![A-Za-z0-9_-])")
 
 _STAGE_CN = {
-    "dispatch": "受理", "intake": "进件审核", "antifraud": "反欺诈",
-    "credit": "信用评估", "approval": "审批决策", "compliance": "合规审计",
-    "postloan": "贷后管理", "finalize": "决策总控",
+    "dispatch": "受理",
+    "intake": "进件审核",
+    "antifraud": "反欺诈",
+    "credit": "信用评估",
+    "approval": "审批决策",
+    "compliance": "合规审计",
+    "postloan": "贷后管理",
+    "finalize": "决策总控",
 }
 _STATUS_CN = {
-    "SUBMITTED": "排队中", "PROCESSING": "处理中", "COMPLETED": "已完成",
-    "FAILED": "处理失败", "TIMEOUT": "处理超时", "DUPLICATE": "已受理",
+    "SUBMITTED": "排队中",
+    "PROCESSING": "处理中",
+    "COMPLETED": "已完成",
+    "FAILED": "处理失败",
+    "TIMEOUT": "处理超时",
+    "DUPLICATE": "已受理",
 }
 _DECISION_CN = {
-    "APPROVED": "✅ 审批通过", "REJECTED": "❌ 审批拒绝",
-    "MANUAL_REVIEW": "⏸ 转人工复核", "SUPPLEMENT": "📋 需补件",
+    "APPROVED": "✅ 审批通过",
+    "REJECTED": "❌ 审批拒绝",
+    "MANUAL_REVIEW": "⏸ 转人工复核",
+    "SUPPLEMENT": "📋 需补件",
 }
 
 _DEFAULT_SUGGESTIONS = ["产品介绍", "利率查询", "如何申请", "办理补件", "查询进度"]
@@ -87,13 +99,16 @@ class RAGAgent:
         self._evict()
 
         if not message:
-            return self._reply(session, "您想了解什么？可以直接问我产品、利率、申请、进度或补件问题。")
+            return self._reply(
+                session, "您想了解什么？可以直接问我产品、利率、申请、进度或补件问题。"
+            )
 
         session["history"].append({"role": "user", "text": message, "ts": time.time()})
         reply_data = await self._dispatch(session, message)
         reply_data["hint"] = self._pending_hint(session)
         session["history"].append(
-            {"role": "assistant", "text": reply_data["reply"], "ts": time.time()})
+            {"role": "assistant", "text": reply_data["reply"], "ts": time.time()}
+        )
         return reply_data
 
     def get_history(self, session_id: str, *, owner_id: str) -> list:
@@ -117,7 +132,10 @@ class RAGAgent:
         if re.search(r"^(谢谢|感谢|再见|拜拜|好的|嗯嗯?|ok)\b", message, re.I):
             session.pop("pending", None)
             return self._reply(session, "不客气！随时可以问我产品、利率、申请或补件相关问题 😊")
-        if re.search(r"补件|补充资料|缺.{0,6}(资料|证明|执照|影像)|重新提交|材料不齐|已上传|补齐|补上了", message):
+        if re.search(
+            r"补件|补充资料|缺.{0,6}(资料|证明|执照|影像)|重新提交|材料不齐|已上传|补齐|补上了",
+            message,
+        ):
             return await self._handle_supplement(session, message)
         if re.search(r"利率|利息|年化|费率|lpr|多少点|几厘", message, re.I):
             return self._handle_rate(session)
@@ -141,7 +159,8 @@ class RAGAgent:
         """利率查询：从风险策略配置实时生成，保证与规则引擎口径一致。"""
         rows = "\n".join(
             f"• {g}级 +{rs.GRADE_SPREADS[g]:.1f}% → 年化 {rs.LPR_1Y + rs.GRADE_SPREADS[g]:.2f}%"
-            for g in ("A", "B", "C", "D"))
+            for g in ("A", "B", "C", "D")
+        )
         cap_lpr = rs.LPR_1Y * rs.RATE_CAP_LPR_MULTIPLE
         reply = (
             f"当前利率定价（1年期LPR {rs.LPR_1Y}% + 信用等级加点）：\n{rows}\n"
@@ -160,8 +179,9 @@ class RAGAgent:
         answer = await self._llm_answer(session, message, chunks)
         if answer:
             return self._reply(session, answer, suggestions=["利率查询", "如何申请"])
-        return self._reply(session, self._format_chunks(chunks),
-                           suggestions=["利率查询", "如何申请"])
+        return self._reply(
+            session, self._format_chunks(chunks), suggestions=["利率查询", "如何申请"]
+        )
 
     def _handle_apply(self, session: dict) -> dict:
         """申请引导：返回导航动作（前端跳转申请单填写页）。"""
@@ -172,10 +192,12 @@ class RAGAgent:
             "3. 自动通过即时放款；有疑问随时回来问我\n\n"
             "⚠️ 演示提示：勾选「使用演示身份」可体验完整审批通过流程。"
         )
-        return self._reply(session, reply,
-                           action={"type": "navigate", "url": "/submit",
-                                   "label": "📝 前往填写申请单"},
-                           suggestions=["利率查询", "产品介绍"])
+        return self._reply(
+            session,
+            reply,
+            action={"type": "navigate", "url": "/submit", "label": "📝 前往填写申请单"},
+            suggestions=["利率查询", "产品介绍"],
+        )
 
     async def _handle_status(self, session: dict, message: str) -> dict:
         """进度查询：从消息提取单号，查询异步流水线。"""
@@ -202,21 +224,26 @@ class RAGAgent:
         if app_id:
             return await self._query_supplement(session, app_id)
         session["pending"] = {"action": "supplement_app_id"}
-        return self._reply(session,
-                           "请复制监控台中的完整申请单号，我来帮您查缺失清单～")
+        return self._reply(session, "请复制监控台中的完整申请单号，我来帮您查缺失清单～")
 
     async def _handle_supplement_confirm(self, session: dict, message: str) -> dict:
         """多轮状态机：用户确认已补资料 → 自动重新受理 → 回报结果。"""
         pending = session.pop("pending", None) or {}
         app_id = pending.get("app_id", "")
         missing = pending.get("missing", [])
-        original = self.pipeline.get_application(app_id, owner_id=session["owner_id"]) if self.pipeline else None
+        original = (
+            self.pipeline.get_application(app_id, owner_id=session["owner_id"])
+            if self.pipeline
+            else None
+        )
         if original is None:
             return self._reply(session, f"未找到申请单 {app_id}，无法办理补件。")
 
         mentioned = set(_DOC_MENTION_RE.findall(message))
         if not mentioned:
-            return self._reply(session, f"请确认补充了哪些资料，例如回复「已上传{'、'.join(missing)}」～")
+            return self._reply(
+                session, f"请确认补充了哪些资料，例如回复「已上传{'、'.join(missing)}」～"
+            )
 
         # 在原始资料基础上追加用户确认补充的资料
         docs = list(original.documents)
@@ -229,10 +256,16 @@ class RAGAgent:
         still_missing = [m for m in missing if m not in existing and m not in mentioned]
 
         if still_missing:
-            session["pending"] = {"action": "supplement_confirm",
-                                  "app_id": app_id, "missing": still_missing}
-            return self._reply(session, f"已记录：{('、'.join(added) or '—')}。"
-                                        f"还缺：{'、'.join(still_missing)}，补齐后回复我～")
+            session["pending"] = {
+                "action": "supplement_confirm",
+                "app_id": app_id,
+                "missing": still_missing,
+            }
+            return self._reply(
+                session,
+                f"已记录：{('、'.join(added) or '—')}。"
+                f"还缺：{'、'.join(still_missing)}，补齐后回复我～",
+            )
 
         # 资料齐全：重新受理审核
         updated = original.model_copy(deep=True)
@@ -241,13 +274,17 @@ class RAGAgent:
             return self._reply(session, "申请状态已变化，请重新查询。")
         final = await self.pipeline.wait(app_id, timeout=120, owner_id=session["owner_id"])
         if final is None:
-            return self._reply(session, f"申请单 {app_id} 已重新受理，正在审核中，"
-                                        f"稍后回复「查询进度 {app_id}」可查看结果。")
+            return self._reply(
+                session,
+                f"申请单 {app_id} 已重新受理，正在审核中，"
+                f"稍后回复「查询进度 {app_id}」可查看结果。",
+            )
         dcn = _DECISION_CN.get(final.decision.value, final.decision.value)
-        return self._reply(session,
-                           f"✅ 补件办理完成！申请单 {app_id} 已重新受理审核，最新结果：\n\n"
-                           f"{dcn}",
-                           suggestions=["查询进度 " + app_id, "利率查询"])
+        return self._reply(
+            session,
+            f"✅ 补件办理完成！申请单 {app_id} 已重新受理审核，最新结果：\n\n{dcn}",
+            suggestions=["查询进度 " + app_id, "利率查询"],
+        )
 
     async def _query_supplement(self, session: dict, app_id: str) -> dict:
         """查询补件状态：SUPPLEMENT则列出缺失清单并进入确认状态机。"""
@@ -259,19 +296,22 @@ class RAGAgent:
         decision = (status.get("final_decision") or {}).get("decision")
         notice = (status.get("final_decision") or {}).get("supplement_notice") or ""
         if decision != "SUPPLEMENT":
-            return self._reply(session,
-                               f"申请单 {app_id} 当前状态：{_STATUS_CN.get(status['status'], status['status'])}"
-                               f"{'，决策：' + _DECISION_CN.get(decision, decision) if decision else ''}，无需补件～")
+            return self._reply(
+                session,
+                f"申请单 {app_id} 当前状态：{_STATUS_CN.get(status['status'], status['status'])}"
+                f"{'，决策：' + _DECISION_CN.get(decision, decision) if decision else ''}，无需补件～",
+            )
         # 从补件提示中解析缺失资料清单
         missing = [m for m in _DOC_MENTION_RE.findall(notice) if m in DOC_NAMES] or ["资料"]
-        session["pending"] = {"action": "supplement_confirm",
-                              "app_id": app_id, "missing": missing}
-        return self._reply(session,
-                           f"查到啦！申请单 {app_id} 需要补件：\n\n"
-                           f"缺失资料：{'、'.join(missing)}\n\n"
-                           f"补齐后回复我，例如「已上传{'、'.join(missing)}」，"
-                           f"我会自动帮您重新受理审核～",
-                           suggestions=[f"已上传{'、'.join(missing)}"])
+        session["pending"] = {"action": "supplement_confirm", "app_id": app_id, "missing": missing}
+        return self._reply(
+            session,
+            f"查到啦！申请单 {app_id} 需要补件：\n\n"
+            f"缺失资料：{'、'.join(missing)}\n\n"
+            f"补齐后回复我，例如「已上传{'、'.join(missing)}」，"
+            f"我会自动帮您重新受理审核～",
+            suggestions=[f"已上传{'、'.join(missing)}"],
+        )
 
     async def _query_status(self, session: dict, app_id: str) -> dict:
         """查询申请进度与决策。"""
@@ -281,9 +321,11 @@ class RAGAgent:
         if status is None:
             return self._reply(session, f"未找到申请单 {app_id}，请核对单号后重试。")
         stage = _STAGE_CN.get(status.get("stage", ""), status.get("stage", ""))
-        reply = (f"申请单 {app_id}：\n"
-                 f"• 状态：{_STATUS_CN.get(status['status'], status['status'])}\n"
-                 f"• 当前环节：{stage}（耗时 {status['elapsed_ms']}ms）")
+        reply = (
+            f"申请单 {app_id}：\n"
+            f"• 状态：{_STATUS_CN.get(status['status'], status['status'])}\n"
+            f"• 当前环节：{stage}（耗时 {status['elapsed_ms']}ms）"
+        )
         fd = status.get("final_decision")
         if fd:
             dcn = _DECISION_CN.get(fd.get("decision"), fd.get("decision"))
@@ -292,18 +334,24 @@ class RAGAgent:
                 reply += f"\n• 额度：{fd['final_amount']:,.0f} 元"
             if fd.get("final_rate"):
                 reply += f" | 年化：{fd['final_rate']}%"
-        return self._reply(session, reply,
-                           suggestions=["办理补件 " + app_id] if fd and fd.get("decision") == "SUPPLEMENT"
-                           else ["产品介绍", "利率查询"])
+        return self._reply(
+            session,
+            reply,
+            suggestions=["办理补件 " + app_id]
+            if fd and fd.get("decision") == "SUPPLEMENT"
+            else ["产品介绍", "利率查询"],
+        )
 
     def _handle_help(self, session: dict) -> dict:
-        reply = ("您好，我是信贷智能助手 🤖，可以帮您：\n\n"
-                 "1. 💰 利率查询 —— 各信用等级利率与合规上限\n"
-                 "2. 📦 产品介绍 —— 随心贷/生意贷的额度、期限、要求\n"
-                 "3. 📝 如何申请 —— 引导填写申请单\n"
-                 "4. 📊 查询进度 —— 报申请单号即可实时查询\n"
-                 "5. 📋 办理补件 —— 报申请单号，我帮您补资料重新受理\n\n"
-                 "直接告诉我您的需求即可～")
+        reply = (
+            "您好，我是信贷智能助手 🤖，可以帮您：\n\n"
+            "1. 💰 利率查询 —— 各信用等级利率与合规上限\n"
+            "2. 📦 产品介绍 —— 随心贷/生意贷的额度、期限、要求\n"
+            "3. 📝 如何申请 —— 引导填写申请单\n"
+            "4. 📊 查询进度 —— 报申请单号即可实时查询\n"
+            "5. 📋 办理补件 —— 报申请单号，我帮您补资料重新受理\n\n"
+            "直接告诉我您的需求即可～"
+        )
         return self._reply(session, reply, suggestions=_DEFAULT_SUGGESTIONS)
 
     async def _handle_fallback(self, session: dict, message: str) -> dict:
@@ -314,14 +362,12 @@ class RAGAgent:
         answer = await self._llm_answer(session, message, chunks)
         if answer:
             return self._reply(session, answer, suggestions=_DEFAULT_SUGGESTIONS)
-        return self._reply(session, self._format_chunks(chunks),
-                           suggestions=_DEFAULT_SUGGESTIONS)
+        return self._reply(session, self._format_chunks(chunks), suggestions=_DEFAULT_SUGGESTIONS)
 
     # ============================================================
     # LLM生成式回答（可选升级）
     # ============================================================
-    async def _llm_answer(self, session: dict, message: str,
-                          chunks: List[Chunk]) -> Optional[str]:
+    async def _llm_answer(self, session: dict, message: str, chunks: List[Chunk]) -> Optional[str]:
         """LLM配置时以检索上下文生成回答；未配置或失败返回None（模板兜底）。"""
         try:
             from credit_risk_system.core.llm_factory import get_llm, get_llm_semaphore
@@ -334,16 +380,19 @@ class RAGAgent:
             context = "\n\n".join(f"【{c.title}】\n{c.content}" for c in chunks)
             history = "\n".join(
                 f"{'用户' if m['role'] == 'user' else '助手'}：{m['text']}"
-                for m in session["history"][-6:-1])
+                for m in session["history"][-6:-1]
+            )
             system = _LLM_SYSTEM + f"\n\n【知识库内容】\n{context}"
             user = f"【历史对话】\n{history or '（无）'}\n\n【用户当前提问】\n{message}"
             async with sem:
-                resp = await llm.ainvoke([SystemMessage(content=system),
-                                          HumanMessage(content=user)])
-            text = (resp.content or "").strip()
+                resp = await llm.ainvoke(
+                    [SystemMessage(content=system), HumanMessage(content=user)]
+                )
+            # LangChain 消息可能包含多个文本/非文本内容块。
+            text = resp.text().strip()
             return text or None
         except Exception as e:  # LLM异常不影响服务，降级模板回答
-            logger.warning("RAG生成式回答失败(%s)，降级知识库原文", e)
+            logger.warning("RAG生成式回答失败(%s)，降级知识库原文", type(e).__name__)
             return None
 
     @staticmethod
@@ -360,11 +409,16 @@ class RAGAgent:
     def _session(self, session_id: str, owner_id: str) -> dict:
         session = self.sessions.get((owner_id, session_id))
         if session is None:
-            session = {"owner_id": owner_id, "history": [], "pending": None, "updated_at": time.time()}
+            session = {
+                "owner_id": owner_id,
+                "history": [],
+                "pending": None,
+                "updated_at": time.time(),
+            }
             self.sessions[(owner_id, session_id)] = session
         session["updated_at"] = time.time()
         if len(session["history"]) > _HISTORY_LIMIT * 2:
-            session["history"] = session["history"][-_HISTORY_LIMIT * 2:]
+            session["history"] = session["history"][-_HISTORY_LIMIT * 2 :]
         return session
 
     def _evict(self) -> None:
@@ -376,11 +430,14 @@ class RAGAgent:
             del self.sessions[sid]
 
     @staticmethod
-    def _reply(session: dict, reply: str, *,
-               action: Optional[dict] = None,
-               suggestions: Optional[List[str]] = None) -> dict:
-        return {"reply": reply, "action": action,
-                "suggestions": suggestions or []}
+    def _reply(
+        session: dict,
+        reply: str,
+        *,
+        action: Optional[dict] = None,
+        suggestions: Optional[List[str]] = None,
+    ) -> dict:
+        return {"reply": reply, "action": action, "suggestions": suggestions or []}
 
     @staticmethod
     def _pending_hint(session: dict) -> Optional[str]:

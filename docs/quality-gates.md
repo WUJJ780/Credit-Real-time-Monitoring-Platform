@@ -45,13 +45,14 @@ python -m pre_commit run --all-files --verbose
 python -m compileall -q credit_risk_system server.py main.py scripts tests
 python -m coverage run -m unittest discover -s tests -v
 python -m coverage report
+node --test tests/frontend.test.js
 ```
 
-验收包括[认证回归](../tests/test_auth.py)、[检查器的反例测试](../tests/test_quality.py)和[两种 CLI 的五个决定](../tests/test_demo_decisions.py)。CLI 子进程在临时副本中只使用虚构样本。反例验证了新文件、源文件变化、诊断变化和工具异常的处理。覆盖率按服务、入口及业务包的语句和分支统计，未合并 CLI 子进程的运行数据。CI 暂不按百分比阻断合并。
+验收包括[认证回归](../tests/test_auth.py)、[检查器的反例测试](../tests/test_quality.py)、[两种 CLI 的五个决定](../tests/test_demo_decisions.py)、[历史缺陷回归](../tests/test_legacy_quality.py)和[前端安全渲染测试](../tests/frontend.test.js)。CLI 子进程在临时副本中只使用虚构样本。反例验证了新文件、源文件变化、诊断变化和工具异常的处理。覆盖率按服务、入口及业务包的语句和分支统计，未合并 CLI 子进程的运行数据。CI 暂不按百分比阻断合并。
 
 ## 处理历史问题
 
-[基线文件](../.quality-baseline.json)按检查种类和相对路径存储源码与诊断的摘要。换行符统一后再比较。摘要不含绝对目录。初始记录来自 `5695b0d`，包含 45 条 Ruff 提示、41 个待格式化文件和 84 条 MyPy 错误。可以运行 `python -m ruff check .`、`python -m ruff format --check .`、`python -m mypy .` 查看包括历史问题在内的原始结果。这些命令在存量问题解决前会返回非零状态。
+[基线文件](../.quality-baseline.json)按检查种类和相对路径存储源码与诊断的摘要。换行符统一后再比较。摘要不含绝对目录。初始记录来自 `5695b0d`，包含 45 条 Ruff 提示、41 个待格式化文件和 84 条 MyPy 错误。本轮[历史代码整改](quality-review.md)后，三类历史例外均已清零。运行 `python -m ruff check .`、`python -m ruff format --check .`、`python -m mypy .` 应全部通过。
 
 - 文件与诊断均未改变时，[检查器](../scripts/quality.py)会报告保留的问题数。文件一旦修改，必须处理该文件对应检查的所有问题。其他文件引起的类型诊断变化同样需要复核。
 - 修正后删除基线中相应的路径记录，再执行全部钩子。后续 PR 在 CI 中只能删除旧记录。禁止重新计算摘要来放行新错误、全局忽略诊断或修改错误预期来获得通过。

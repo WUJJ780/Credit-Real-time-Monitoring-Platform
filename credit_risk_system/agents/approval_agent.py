@@ -4,7 +4,8 @@
 自动审批/人工复核判断、规则冲突处理。
 输出：ApprovalResult（审批决策 + 最终额度 + 利率）。
 """
-from typing import Any, ClassVar, Dict
+
+from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
 from credit_risk_system.config import risk_strategy as rs
@@ -19,7 +20,7 @@ from credit_risk_system.models.risk import (
 )
 
 
-class ApprovalAgent(BaseAgent):
+class ApprovalAgent(BaseAgent[ApprovalResult]):
     name = "approval_agent"
     role = "审批决策Agent（审批岗）"
     result_model = ApprovalResult
@@ -32,12 +33,16 @@ class ApprovalAgent(BaseAgent):
         intake = ctx.intake_result
         antifraud = ctx.antifraud_result
         credit = ctx.credit_result
+        if intake is None or antifraud is None or credit is None:
+            raise ValueError("审批所需的前置环节结果不完整")
 
         w = rs.COMPOSITE_WEIGHTS
         intake_risk = max(0.0, 100.0 - intake.completeness_score)
-        composite = (w["fraud"] * antifraud.fraud_score
-                     + w["credit"] * (100 - credit.credit_score)
-                     + w["intake"] * intake_risk)
+        composite = (
+            w["fraud"] * antifraud.fraud_score
+            + w["credit"] * (100 - credit.credit_score)
+            + w["intake"] * intake_risk
+        )
         return {
             "composite_risk_score": round(composite, 2),
             "intake_risk": intake_risk,
@@ -59,12 +64,15 @@ class ApprovalAgent(BaseAgent):
     def rule_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> ApprovalResult:
         app = ctx.application
         credit = ctx.credit_result
+        if credit is None:
+            raise ValueError("审批缺少信用评估结果")
 
         # 外部决策引擎（百融）优先，失败/未配置降级本地综合评分
         bailian = get_bailian().decide(evidence)
         if bailian is not None:
-            evidence["composite_risk_score"] = float(bailian.get("risk_score",
-                                                evidence["composite_risk_score"]))
+            evidence["composite_risk_score"] = float(
+                bailian.get("risk_score", evidence["composite_risk_score"])
+            )
 
         facts = self._facts(ctx, evidence)
         engine = get_rule_engine("approval")
@@ -117,8 +125,11 @@ class ApprovalAgent(BaseAgent):
         approved_rate = None
         if decision is not ApprovalDecision.AUTO_REJECT:
             approved_rate = round(rs.LPR_1Y + spread, 4)
-        pricing_basis = (f"1年期LPR({rs.LPR_1Y}%)+{grade}级加点({spread}%)"
-                         if approved_rate is not None else "未定价（拒绝）")
+        pricing_basis = (
+            f"1年期LPR({rs.LPR_1Y}%)+{grade}级加点({spread}%)"
+            if approved_rate is not None
+            else "未定价（拒绝）"
+        )
 
         loan_conditions = ["放款前签署电子借款合同", "按约定用途使用贷款资金"]
         if app.applicant.income_evidence.value == "自报":
@@ -139,8 +150,7 @@ class ApprovalAgent(BaseAgent):
             status=status,
             next_action=NextAction.CONTINUE,
             summary=f"审批决策：{decision.value}"
-                    + (f"（额度{approved_amount:.0f}元，年化{approved_rate}%）"
-                       if approved_amount else ""),
+            + (f"（额度{approved_amount:.0f}元，年化{approved_rate}%）" if approved_amount else ""),
             detail="；".join(reasons),
             decision=decision,
             approved_amount=approved_amount,

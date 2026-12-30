@@ -4,6 +4,7 @@
 团伙欺诈识别（Neo4j知识图谱）、历史欺诈案件向量比对（Milvus）、异常行为分析。
 输出：AntiFraudResult（反欺诈评分 + 欺诈风险标签）。
 """
+
 from typing import Any, Dict
 
 from credit_risk_system.agents.base_agent import BaseAgent
@@ -33,7 +34,7 @@ def fraud_level_of(score: float) -> FraudLevel:
     return FraudLevel.LOW
 
 
-class AntiFraudAgent(BaseAgent):
+class AntiFraudAgent(BaseAgent[AntiFraudResult]):
     name = "antifraud_agent"
     role = "反欺诈Agent（反欺诈岗）"
     result_model = AntiFraudResult
@@ -52,7 +53,8 @@ class AntiFraudAgent(BaseAgent):
             BlacklistHit(**hit) for hit in store.get_blacklist(applicant.id_number, applicant.phone)
         ]
         blacklist_max = max(
-            (rs.BLACKLIST_WEIGHTS.get(h.list_type, 30) for h in blacklist_hits), default=0)
+            (rs.BLACKLIST_WEIGHTS.get(h.list_type, 30) for h in blacklist_hits), default=0
+        )
 
         # 2. 多头借贷
         multi_raw = store.get_multi_loan(applicant.id_number)
@@ -75,9 +77,15 @@ class AntiFraudAgent(BaseAgent):
         if d.ip_mismatch:
             signals.append("IP归属异常")
         device_risk = DeviceRiskAssessment(
-            rooted=d.is_rooted, emulator=d.is_emulator, proxy=d.is_proxy,
-            ip_mismatch=d.ip_mismatch, first_seen_days=d.first_seen_days,
-            account_count=d.account_count, score=device_score, signals=signals)
+            rooted=d.is_rooted,
+            emulator=d.is_emulator,
+            proxy=d.is_proxy,
+            ip_mismatch=d.ip_mismatch,
+            first_seen_days=d.first_seen_days,
+            account_count=d.account_count,
+            score=device_score,
+            signals=signals,
+        )
 
         # 4. 团伙欺诈识别（知识图谱）
         gang = get_fraud_graph().detect_gangs(app.application_id)
@@ -85,11 +93,12 @@ class AntiFraudAgent(BaseAgent):
         # 5. 历史欺诈案件向量比对（Milvus）
         report = store.get_credit_report(applicant.id_number)
         sim_results = get_milvus_store().search_similar(
-            app, multi_raw, report, gang.component_size, device_score, top_k=3)
+            app, multi_raw, report, gang.component_size, device_score, top_k=3
+        )
         similar_cases = [SimilarCase(**s) for s in sim_results]
         similar_fraud = any(
-            c.label == "fraud" and c.similarity >= rs.SIMILAR_CASE_THRESHOLD
-            for c in similar_cases)
+            c.label == "fraud" and c.similarity >= rs.SIMILAR_CASE_THRESHOLD for c in similar_cases
+        )
 
         return {
             "blacklist_hits": [h.model_dump(mode="json") for h in blacklist_hits],
@@ -110,11 +119,14 @@ class AntiFraudAgent(BaseAgent):
     def rule_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> AntiFraudResult:
         gang = GangDetection(**evidence["gang"])
         multi = evidence["multi_loan"]
-        facts = self._facts(ctx, evidence,
-                            gang_score=gang.score,
-                            similar_fraud=evidence["similar_fraud"],
-                            multi_platforms=multi["platform_count"],
-                            query_7d=multi["query_7d"])
+        facts = self._facts(
+            ctx,
+            evidence,
+            gang_score=gang.score,
+            similar_fraud=evidence["similar_fraud"],
+            multi_platforms=multi["platform_count"],
+            query_7d=multi["query_7d"],
+        )
         engine = get_rule_engine("antifraud")
         results = engine.evaluate(facts)
 
@@ -138,9 +150,11 @@ class AntiFraudAgent(BaseAgent):
         return AntiFraudResult(
             status=AgentStatus.REJECT if severe else AgentStatus.PASS,
             next_action=NextAction.STOP if severe else NextAction.CONTINUE,
-            summary=(f"欺诈等级{level.value}（评分{fraud_score:.0f}），"
-                     f"{'自动拒绝' if severe else '放行进入信用评估'}"
-                     f"{signals_text}"),
+            summary=(
+                f"欺诈等级{level.value}（评分{fraud_score:.0f}），"
+                f"{'自动拒绝' if severe else '放行进入信用评估'}"
+                f"{signals_text}"
+            ),
             detail="命中信号：" + ("、".join(tags) if tags else "无"),
             fraud_score=round(fraud_score, 1),
             fraud_level=level,

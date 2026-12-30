@@ -1,4 +1,5 @@
 """FastAPI 登录、令牌轮换、会话管理和账号管理。业务请求仅接受 Bearer。"""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -36,6 +37,7 @@ def require(permission: str):
         if not user.can(permission):
             raise HTTPException(403, "没有该操作权限")
         return user
+
     return authorize
 
 
@@ -70,14 +72,25 @@ def _same_origin(request: Request):
     origin = request.headers.get("origin")
     if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
         raise HTTPException(403, "来源不匹配")
-    if request.url.scheme != "https" and request.url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+    if request.url.scheme != "https" and request.url.hostname not in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }:
         raise HTTPException(403, "请使用 HTTPS")
 
 
 def _respond(request: Request, response: Response, tokens):
     payload, refresh, max_age = tokens
-    response.set_cookie(COOKIE, refresh, max_age=max_age, path=COOKIE_PATH,
-                        secure=request.url.scheme == "https", httponly=True, samesite="strict")
+    response.set_cookie(
+        COOKIE,
+        refresh,
+        max_age=max_age,
+        path=COOKIE_PATH,
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="strict",
+    )
     return payload
 
 
@@ -122,10 +135,14 @@ def logout_all(user: SignedIn, db: Database, response: Response):
 
 
 @router.post("/change-password")
-def change_password(body: ChangePassword, user: SignedIn, db: Database, request: Request, response: Response):
+def change_password(
+    body: ChangePassword, user: SignedIn, db: Database, request: Request, response: Response
+):
     source = request.client.host if request.client else "unknown"
     try:
-        db.change_password(user, body.old_password.get_secret_value(), body.new_password.get_secret_value(), source)
+        db.change_password(
+            user, body.old_password.get_secret_value(), body.new_password.get_secret_value(), source
+        )
     except Denied:
         raise HTTPException(403, "原密码错误或会话已失效") from None
     except ValueError as exc:
@@ -177,13 +194,17 @@ def install(app: FastAPI):
 
     @app.exception_handler(Denied)
     async def denied(request, exc):
-        return JSONResponse({"detail": "凭据无效或会话已失效"}, status_code=401,
-                            headers={"WWW-Authenticate": "Bearer"})
+        return JSONResponse(
+            {"detail": "凭据无效或会话已失效"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     @app.exception_handler(Throttled)
     async def limited(request, exc):
-        return JSONResponse({"detail": "尝试过多，请 5 分钟后重试"}, status_code=429,
-                            headers={"Retry-After": "300"})
+        return JSONResponse(
+            {"detail": "尝试过多，请 5 分钟后重试"}, status_code=429, headers={"Retry-After": "300"}
+        )
 
     @app.exception_handler(Conflict)
     async def conflict(request, exc):

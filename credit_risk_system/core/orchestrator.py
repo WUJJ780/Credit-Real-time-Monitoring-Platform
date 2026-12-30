@@ -20,7 +20,8 @@
 异步图节点调用 Agent.arun()：LLM原生异步 + 阻塞I/O线程池卸载，
 事件循环始终不被阻塞；条件路由逻辑两张图共用。
 """
-from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
+
+from typing import Any, AsyncIterator, Dict, Iterator, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
@@ -101,16 +102,22 @@ class CreditRiskOrchestrator:
         g.add_edge(START, "dispatch")
         g.add_edge("dispatch", "intake")
         g.add_conditional_edges(
-            "intake", CreditRiskOrchestrator._route_after_intake,
-            {"antifraud": "antifraud", "compliance": "compliance"})
+            "intake",
+            CreditRiskOrchestrator._route_after_intake,
+            {"antifraud": "antifraud", "compliance": "compliance"},
+        )
         g.add_conditional_edges(
-            "antifraud", CreditRiskOrchestrator._route_after_antifraud,
-            {"credit": "credit", "compliance": "compliance"})
+            "antifraud",
+            CreditRiskOrchestrator._route_after_antifraud,
+            {"credit": "credit", "compliance": "compliance"},
+        )
         g.add_edge("credit", "approval")
         g.add_edge("approval", "compliance")
         g.add_conditional_edges(
-            "compliance", CreditRiskOrchestrator._route_after_compliance,
-            {"postloan": "postloan", "finalize": "finalize"})
+            "compliance",
+            CreditRiskOrchestrator._route_after_compliance,
+            {"postloan": "postloan", "finalize": "finalize"},
+        )
         g.add_edge("postloan", "finalize")
         g.add_edge("finalize", END)
 
@@ -126,9 +133,9 @@ class CreditRiskOrchestrator:
             except Exception as e:
                 errors.append(f"{stage}: {e}")
                 logger.exception("节点[%s]执行异常，记录并继续", stage)
-                ctx.record_event(stage, "system",
-                                 f"节点执行异常: {e}", level="VIOLATION")
+                ctx.record_event(stage, "system", f"节点执行异常: {e}", level="VIOLATION")
             return {"context": ctx, "stage": stage, "errors": errors}
+
         return node
 
     def _anode(self, stage: str, afn):
@@ -140,9 +147,9 @@ class CreditRiskOrchestrator:
             except Exception as e:
                 errors.append(f"{stage}: {e}")
                 logger.exception("异步节点[%s]执行异常，记录并继续", stage)
-                ctx.record_event(stage, "system",
-                                 f"节点执行异常: {e}", level="VIOLATION")
+                ctx.record_event(stage, "system", f"节点执行异常: {e}", level="VIOLATION")
             return {"context": ctx, "stage": stage, "errors": errors}
+
         return node
 
     def _run_intake(self, ctx: PipelineContext) -> None:

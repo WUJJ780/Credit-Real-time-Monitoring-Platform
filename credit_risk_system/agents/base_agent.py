@@ -14,10 +14,11 @@ Agent间输出统一为Pydantic结构化模型（models/risk.py），
   - 证据采集/规则引擎等阻塞调用经 run_blocking 卸载到受控线程池，
     事件循环始终不被阻塞。
 """
+
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, ClassVar, Dict, List, Tuple, Type
+from typing import Any, ClassVar, Dict, Generic, List, Tuple, TypeVar, TYPE_CHECKING
 
 from credit_risk_system.agents.resume.prompts import get_agent_prompt
 from credit_risk_system.core.async_utils import run_blocking
@@ -29,19 +30,25 @@ from credit_risk_system.core.retry import arun_with_fallback, run_with_fallback
 from credit_risk_system.core.tools import aexecute_tool, execute_tool, get_tool_schemas
 from credit_risk_system.models.risk import AgentResult, PipelineContext
 
-try:
+if TYPE_CHECKING:
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-except ImportError:  # langchain-core未安装时LLM层不可用，规则层兜底
-    AIMessage = HumanMessage = SystemMessage = ToolMessage = None
+else:
+    try:
+        from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+    except ImportError:  # langchain-core未安装时LLM层不可用，规则层兜底
+        AIMessage = HumanMessage = SystemMessage = ToolMessage = None
 
 
-class BaseAgent(ABC):
+ResultT = TypeVar("ResultT", bound=AgentResult)
+
+
+class BaseAgent(ABC, Generic[ResultT]):
     """风控Agent基类。"""
 
-    name: ClassVar[str] = "base_agent"          # 英文名（主题/日志）
-    role: ClassVar[str] = "风控岗"               # 对应风控岗位
-    result_model: ClassVar[Type[AgentResult]] = AgentResult
-    tool_names: ClassVar[List[str]] = []         # LLM可调用的工具
+    name: ClassVar[str] = "base_agent"  # 英文名（主题/日志）
+    role: ClassVar[str] = "风控岗"  # 对应风控岗位
+    result_model: type[ResultT]
+    tool_names: ClassVar[List[str]] = []  # LLM可调用的工具
 
     def __init__(self):
         self.logger = get_logger(self.name)
@@ -49,10 +56,11 @@ class BaseAgent(ABC):
     # ----------------------------------------------------------
     # 主流程（模板方法）
     # ----------------------------------------------------------
-    def run(self, ctx: PipelineContext) -> AgentResult:
+    def run(self, ctx: PipelineContext) -> ResultT:
         t0 = time.perf_counter()
-        self.logger.info("开始执行 | 申请单=%s | 岗位=%s",
-                         ctx.application.application_id, self.role)
+        self.logger.info(
+            "开始执行 | 申请单=%s | 岗位=%s", ctx.application.application_id, self.role
+        )
 
         # 1. 证据采集（数据分发：中台已注入基础数据，此处按岗位补充）
         evidence = self.collect_evidence(ctx)
@@ -70,15 +78,16 @@ class BaseAgent(ABC):
         )
         return self._finalize_result(ctx, outcome, t0)
 
-    async def arun(self, ctx: PipelineContext) -> AgentResult:
+    async def arun(self, ctx: PipelineContext) -> ResultT:
         """异步执行（高并发流水线路径）。
 
         - 证据采集/规则层：阻塞SDK调用经 run_blocking 卸载线程池；
         - LLM层：原生异步 ainvoke，受 LLM_MAX_CONCURRENCY 信号量限流。
         """
         t0 = time.perf_counter()
-        self.logger.info("异步执行 | 申请单=%s | 岗位=%s",
-                         ctx.application.application_id, self.role)
+        self.logger.info(
+            "异步执行 | 申请单=%s | 岗位=%s", ctx.application.application_id, self.role
+        )
 
         # 1. 证据采集（线程池卸载，数据层内部已做连接池/锁的并发保护）
         evidence = await run_blocking(self.collect_evidence, ctx)
@@ -99,17 +108,17 @@ class BaseAgent(ABC):
     # ----------------------------------------------------------
     # 结果标准化 + 审计 + 事件发布（同步/异步共用）
     # ----------------------------------------------------------
-    def _finalize_result(self, ctx: PipelineContext, outcome, t0: float) -> AgentResult:
+    def _finalize_result(self, ctx: PipelineContext, outcome, t0: float) -> ResultT:
         result = self._standardize(ctx, outcome, t0)
         self._publish(ctx, result)
         return result
 
-    async def _afinalize_result(self, ctx: PipelineContext, outcome, t0: float) -> AgentResult:
+    async def _afinalize_result(self, ctx: PipelineContext, outcome, t0: float) -> ResultT:
         result = self._standardize(ctx, outcome, t0)
         await self._apublish(ctx, result)
         return result
 
-    def _standardize(self, ctx: PipelineContext, outcome, t0: float) -> AgentResult:
+    def _standardize(self, ctx: PipelineContext, outcome, t0: float) -> ResultT:
         result = self._coerce(outcome.value)
         result.agent = self.name
         result.layer = outcome.layer
@@ -117,42 +126,53 @@ class BaseAgent(ABC):
         result.elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
         ctx.record_event(
-            self.name, outcome.layer,
+            self.name,
+            outcome.layer,
             f"{self.role}结论: {result.status.value} | {result.summary}",
             level="INFO" if result.status.value == "PASS" else "WARNING",
         )
-        self.logger.info("执行完成 | 结论=%s | 决策层=%s | 耗时=%dms",
-                         result.status.value, outcome.layer, result.elapsed_ms)
+        self.logger.info(
+            "执行完成 | 结论=%s | 决策层=%s | 耗时=%dms",
+            result.status.value,
+            outcome.layer,
+            result.elapsed_ms,
+        )
         return result
 
     def _publish(self, ctx: PipelineContext, result: AgentResult) -> None:
         try:
-            get_message_bus().publish(EventEnvelope(
-                topic=f"risk.{self.name}",
-                source=self.name,
-                application_id=ctx.application.application_id,
-                event_type=result.status.value,
-                payload=result.model_dump(mode="json"),
-            ))
+            get_message_bus().publish(
+                EventEnvelope(
+                    topic=f"risk.{self.name}",
+                    source=self.name,
+                    application_id=ctx.application.application_id,
+                    event_type=result.status.value,
+                    payload=result.model_dump(mode="json"),
+                )
+            )
         except Exception as e:
             self.logger.warning("结果事件发布失败: %s", e)
 
     async def _apublish(self, ctx: PipelineContext, result: AgentResult) -> None:
         try:
-            await get_message_bus().apublish(EventEnvelope(
-                topic=f"risk.{self.name}",
-                source=self.name,
-                application_id=ctx.application.application_id,
-                event_type=result.status.value,
-                payload=result.model_dump(mode="json"),
-            ))
+            await get_message_bus().apublish(
+                EventEnvelope(
+                    topic=f"risk.{self.name}",
+                    source=self.name,
+                    application_id=ctx.application.application_id,
+                    event_type=result.status.value,
+                    payload=result.model_dump(mode="json"),
+                )
+            )
         except Exception as e:
             self.logger.warning("结果事件发布失败: %s", e)
 
     # ----------------------------------------------------------
     # 三层兜底: LLM推理
     # ----------------------------------------------------------
-    def llm_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> AgentResult:
+    def llm_decide(
+        self, ctx: PipelineContext, evidence: Dict[str, Any]
+    ) -> ResultT | dict[str, Any]:
         """LLM结构化推理（Function Calling）。失败时向上抛出触发降级。"""
         llm = get_llm()
         if llm is None or SystemMessage is None:
@@ -167,7 +187,9 @@ class BaseAgent(ABC):
         structured = llm.with_structured_output(self.result_model)
         return structured.invoke(messages)
 
-    async def allm_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> AgentResult:
+    async def allm_decide(
+        self, ctx: PipelineContext, evidence: Dict[str, Any]
+    ) -> ResultT | dict[str, Any]:
         """异步LLM结构化推理：ainvoke + LLM并发信号量限流。"""
         llm = get_llm()
         if llm is None or SystemMessage is None:
@@ -197,11 +219,11 @@ class BaseAgent(ABC):
                 return messages
             messages.append(AIMessage(content=resp.content or "", tool_calls=tool_calls))
             for tc in tool_calls:
-                self.logger.debug("LLM调用工具: %s(%s)", tc["name"], tc["args"])
+                self.logger.debug("LLM调用工具: %s", tc["name"])
                 output = execute_tool(tc["name"], tc.get("args") or {})
                 messages.append(ToolMessage(content=output, tool_call_id=tc["id"]))
         except Exception as e:
-            self.logger.warning("工具调用阶段异常(%s)，直接进入结构化推理", e)
+            self.logger.warning("工具调用阶段异常(%s)，直接进入结构化推理", type(e).__name__)
         return messages
 
     async def _amaybe_run_tools(self, llm, messages: list) -> list:
@@ -216,11 +238,11 @@ class BaseAgent(ABC):
                 return messages
             messages.append(AIMessage(content=resp.content or "", tool_calls=tool_calls))
             for tc in tool_calls:
-                self.logger.debug("LLM调用工具: %s(%s)", tc["name"], tc["args"])
+                self.logger.debug("LLM调用工具: %s", tc["name"])
                 output = await aexecute_tool(tc["name"], tc.get("args") or {})
                 messages.append(ToolMessage(content=output, tool_call_id=tc["id"]))
         except Exception as e:
-            self.logger.warning("工具调用阶段异常(%s)，直接进入结构化推理", e)
+            self.logger.warning("工具调用阶段异常(%s)，直接进入结构化推理", type(e).__name__)
         return messages
 
     # ----------------------------------------------------------
@@ -241,17 +263,17 @@ class BaseAgent(ABC):
         return spec.system, spec.render_user(ctx.application, evidence)
 
     @abstractmethod
-    def rule_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> AgentResult:
+    def rule_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> ResultT:
         """规则引擎决策（确定性主决策路径，离线可用）。"""
 
     @abstractmethod
-    def default_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> AgentResult:
+    def default_decide(self, ctx: PipelineContext, evidence: Dict[str, Any]) -> ResultT:
         """默认兜底决策（保守策略：宁可转人工，不可误放行）。"""
 
     # ----------------------------------------------------------
     # 公共工具
     # ----------------------------------------------------------
-    def _coerce(self, value: Any) -> AgentResult:
+    def _coerce(self, value: Any) -> ResultT:
         if isinstance(value, self.result_model):
             return value
         if isinstance(value, dict):

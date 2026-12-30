@@ -4,6 +4,7 @@
 Agent的LLM层通过 bind_tools 获得工具schema；本地确定性路径也可直接调用execute_tool。
 MCP工具以 mcp__<server>__<tool> 命名空间并入同一注册表。
 """
+
 import json
 import threading
 from dataclasses import dataclass
@@ -181,12 +182,17 @@ def _assess_repayment(args: _RepayAbilityArgs) -> dict:
 
 def _compute_composite(args: _CompositeArgs) -> dict:
     w = rs.COMPOSITE_WEIGHTS
-    score = (w["fraud"] * args.fraud_score + w["credit"] * (100 - args.credit_score)
-             + w["intake"] * args.intake_risk)
-    return {"composite_risk_score": round(score, 2),
-            "weights": w,
-            "auto_approve_threshold": rs.AUTO_APPROVE_RISK,
-            "auto_reject_threshold": rs.AUTO_REJECT_RISK}
+    score = (
+        w["fraud"] * args.fraud_score
+        + w["credit"] * (100 - args.credit_score)
+        + w["intake"] * args.intake_risk
+    )
+    return {
+        "composite_risk_score": round(score, 2),
+        "weights": w,
+        "auto_approve_threshold": rs.AUTO_APPROVE_RISK,
+        "auto_reject_threshold": rs.AUTO_REJECT_RISK,
+    }
 
 
 def _price_loan(args: _PricingArgs) -> dict:
@@ -202,16 +208,18 @@ def _check_rate_compliance(args: _RateComplianceArgs) -> dict:
         return {"passed": True, "note": "无定价（未进入审批定价环节）"}
     issues = []
     if rate > rs.LPR_1Y * rs.RATE_CAP_LPR_MULTIPLE:
-        issues.append(f"年化利率{rate}%超过4倍LPR司法保护上限"
-                      f"({rs.LPR_1Y * rs.RATE_CAP_LPR_MULTIPLE}%)")
+        issues.append(
+            f"年化利率{rate}%超过4倍LPR司法保护上限({rs.LPR_1Y * rs.RATE_CAP_LPR_MULTIPLE}%)"
+        )
     if rate > rs.RATE_CAP_ABSOLUTE:
         issues.append(f"年化利率{rate}%超过24%上限")
     return {"passed": not issues, "issues": issues, "annual_rate": rate}
 
 
 def _check_purpose_compliance(args: _PurposeArgs) -> dict:
-    keywords = [kw for kw in rs.PROHIBITED_PURPOSE_KEYWORDS
-                if kw in args.memo or kw in args.purpose]
+    keywords = [
+        kw for kw in rs.PROHIBITED_PURPOSE_KEYWORDS if kw in args.memo or kw in args.purpose
+    ]
     return {"passed": not keywords, "hit_keywords": keywords}
 
 
@@ -225,7 +233,8 @@ def _search_similar_cases(args: _SimilarCaseArgs) -> dict:
     gang = get_fraud_graph().detect_gangs(app.application_id)
     device_score = compute_device_risk_score(app)
     results = get_milvus_store().search_similar(
-        app, multi_loan, report, gang.component_size, device_score, top_k=3)
+        app, multi_loan, report, gang.component_size, device_score, top_k=3
+    )
     return {"similar_cases": results}
 
 
@@ -259,40 +268,82 @@ def _get_online_features(args: _FeastArgs) -> dict:
 
 def _query_asset_quality(args: _AssetQualityArgs) -> dict:
     from credit_risk_system.core.data_layer import get_doris_store
+
     return get_doris_store().get_asset_quality(args.grade)
 
 
 def _evaluate_intake_rules(args: _IntakeRulesArgs) -> dict:
     results = get_rule_engine("intake").evaluate(args.facts)
-    return {"triggered": [r.rule.name for r in results if r.triggered],
-            "violations": [r.rule.name for r in results if r.triggered
-                           and r.rule.severity == "VIOLATION"]}
+    return {
+        "triggered": [r.rule.name for r in results if r.triggered],
+        "violations": [
+            r.rule.name for r in results if r.triggered and r.rule.severity == "VIOLATION"
+        ],
+    }
 
 
 # ============================================================
 # 注册表
 # ============================================================
 TOOLS: Dict[str, ToolSpec] = {
-    spec.name: spec for spec in (
-        ToolSpec("query_blacklist", "查询司法/失信/行内/同业黑名单", _BlacklistArgs, _query_blacklist),
-        ToolSpec("query_multi_loan", "查询多头借贷数据（平台数/近7日查询/余额）", _MultiLoanArgs, _query_multi_loan),
-        ToolSpec("verify_three_elements", "三要素核验（姓名/身份证/手机号）", _VerifyIdentityArgs, _verify_three_elements),
+    spec.name: spec
+    for spec in (
+        ToolSpec(
+            "query_blacklist", "查询司法/失信/行内/同业黑名单", _BlacklistArgs, _query_blacklist
+        ),
+        ToolSpec(
+            "query_multi_loan",
+            "查询多头借贷数据（平台数/近7日查询/余额）",
+            _MultiLoanArgs,
+            _query_multi_loan,
+        ),
+        ToolSpec(
+            "verify_three_elements",
+            "三要素核验（姓名/身份证/手机号）",
+            _VerifyIdentityArgs,
+            _verify_three_elements,
+        ),
         ToolSpec("ocr_document", "OCR识别证件影像（百度OCR）", _OcrArgs, _ocr_document),
         ToolSpec("detect_gang", "知识图谱团伙欺诈检测", _GangArgs, _detect_gang),
-        ToolSpec("query_credit_report", "查询征信报告摘要", _CreditReportArgs, _query_credit_report),
+        ToolSpec(
+            "query_credit_report", "查询征信报告摘要", _CreditReportArgs, _query_credit_report
+        ),
         ToolSpec("compute_scorecard", "信用评分卡模型评分", _ScorecardArgs, _compute_scorecard),
-        ToolSpec("assess_repayment_ability", "还款能力评估（月供/收入负债比/自由现金流）",
-                 _RepayAbilityArgs, _assess_repayment),
-        ToolSpec("compute_composite_risk", "综合风险分计算（反欺诈+信用+进件加权）",
-                 _CompositeArgs, _compute_composite),
+        ToolSpec(
+            "assess_repayment_ability",
+            "还款能力评估（月供/收入负债比/自由现金流）",
+            _RepayAbilityArgs,
+            _assess_repayment,
+        ),
+        ToolSpec(
+            "compute_composite_risk",
+            "综合风险分计算（反欺诈+信用+进件加权）",
+            _CompositeArgs,
+            _compute_composite,
+        ),
         ToolSpec("price_loan", "利率定价（LPR+信用等级加点）", _PricingArgs, _price_loan),
-        ToolSpec("check_rate_compliance", "利率合规校验（4倍LPR/24%上限）",
-                 _RateComplianceArgs, _check_rate_compliance),
-        ToolSpec("check_purpose_compliance", "资金用途合规校验", _PurposeArgs, _check_purpose_compliance),
-        ToolSpec("search_similar_cases", "Milvus检索历史相似欺诈案件", _SimilarCaseArgs, _search_similar_cases),
+        ToolSpec(
+            "check_rate_compliance",
+            "利率合规校验（4倍LPR/24%上限）",
+            _RateComplianceArgs,
+            _check_rate_compliance,
+        ),
+        ToolSpec(
+            "check_purpose_compliance", "资金用途合规校验", _PurposeArgs, _check_purpose_compliance
+        ),
+        ToolSpec(
+            "search_similar_cases",
+            "Milvus检索历史相似欺诈案件",
+            _SimilarCaseArgs,
+            _search_similar_cases,
+        ),
         ToolSpec("get_online_features", "获取Feast在线特征", _FeastArgs, _get_online_features),
-        ToolSpec("query_asset_quality", "查询资产质量（Doris）", _AssetQualityArgs, _query_asset_quality),
-        ToolSpec("evaluate_intake_rules", "进件准入规则评估", _IntakeRulesArgs, _evaluate_intake_rules),
+        ToolSpec(
+            "query_asset_quality", "查询资产质量（Doris）", _AssetQualityArgs, _query_asset_quality
+        ),
+        ToolSpec(
+            "evaluate_intake_rules", "进件准入规则评估", _IntakeRulesArgs, _evaluate_intake_rules
+        ),
     )
 }
 
@@ -302,24 +353,28 @@ def get_tool_schemas(names: Optional[List[str]] = None) -> List[dict]:
     selected = [TOOLS[n] for n in names] if names else list(TOOLS.values())
     schemas = []
     for spec in selected:
-        schemas.append({
-            "type": "function",
-            "function": {
-                "name": spec.name,
-                "description": spec.description,
-                "parameters": spec.args_model.model_json_schema(),
-            },
-        })
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": spec.args_model.model_json_schema(),
+                },
+            }
+        )
     # 合并MCP工具
     for full_name, ref in mcp_client.get_mcp_tools().items():
-        schemas.append({
-            "type": "function",
-            "function": {
-                "name": full_name,
-                "description": ref.description,
-                "parameters": ref.input_schema,
-            },
-        })
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": full_name,
+                    "description": ref.description,
+                    "parameters": ref.input_schema,
+                },
+            }
+        )
     return schemas
 
 
@@ -335,7 +390,7 @@ def execute_tool(name: str, arguments: Dict[str, Any]) -> str:
         result = spec.fn(args)
         return json.dumps(result, ensure_ascii=False, default=str)
     except Exception as e:
-        logger.warning("工具[%s]执行失败: %s", name, e)
+        logger.warning("工具[%s]执行失败: %s", name, type(e).__name__)
         return json.dumps({"error": f"工具执行失败: {e}"}, ensure_ascii=False)
 
 

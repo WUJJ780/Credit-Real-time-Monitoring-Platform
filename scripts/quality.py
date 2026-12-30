@@ -35,6 +35,9 @@ def parse_report(check: str, output: str) -> dict[str, list[str]]:
                 findings[name].append("Run python -m ruff format on this file")
     else:
         for line_text in output.splitlines():
+            # MyPy JSON 模式无错误时可能仅输出一个换行符。
+            if not line_text.strip():
+                continue
             row = json.loads(line_text)
             if row["severity"] == "error":
                 name = relative_name(row["file"])

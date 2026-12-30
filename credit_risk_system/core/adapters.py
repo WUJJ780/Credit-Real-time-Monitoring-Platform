@@ -3,6 +3,7 @@
 统一约定：外部服务未配置或调用失败时返回None/降级结果，由调用方（Agent）
 走本地兜底路径（本地规则引擎/评分卡），保证决策链路不中断。
 """
+
 from typing import Any, Dict, List, Optional
 
 from credit_risk_system.config.settings import settings
@@ -36,8 +37,11 @@ class BaiduOCRAdapter:
             override = _MOCK_OCR_OVERRIDES.get(file_key)
             if override:
                 return dict(override)
-            return {"text": "OCR识别文本（Mock模式，未配置百度OCR密钥）",
-                    "confidence": 0.95, "note": ""}
+            return {
+                "text": "OCR识别文本（Mock模式，未配置百度OCR密钥）",
+                "confidence": 0.95,
+                "note": "",
+            }
         # 生产环境：调用百度OCR HTTP接口（此处保留扩展点）
         try:
             import httpx
@@ -74,7 +78,8 @@ class AliyunRuleEngineAdapter:
 
             resp = httpx.post(
                 f"{settings.PAI_ENDPOINT or 'https://rule.aliyuncs.com'}/evaluate",
-                json={"rule_set": rule_set, "facts": facts}, timeout=10,
+                json={"rule_set": rule_set, "facts": facts},
+                timeout=10,
             )
             return resp.json().get("results")
         except Exception as e:
@@ -100,7 +105,8 @@ class BailianDecisionAdapter:
             resp = httpx.post(
                 "https://api.100credit.cn/decision/v1",
                 headers={"Authorization": f"Bearer {settings.BAILIAN_API_KEY}"},
-                json=facts, timeout=10,
+                json=facts,
+                timeout=10,
             )
             return resp.json()
         except Exception as e:
@@ -125,7 +131,8 @@ class PaiPlatformAdapter:
 
             resp = httpx.post(
                 f"{settings.PAI_ENDPOINT}/predict",
-                json={"features": features}, timeout=10,
+                json={"features": features},
+                timeout=10,
             )
             return float(resp.json().get("score"))
         except Exception as e:

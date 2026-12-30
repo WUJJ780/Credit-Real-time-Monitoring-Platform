@@ -72,6 +72,7 @@ jobs:
         run: |
           python -m compileall -q credit_risk_system server.py main.py scripts tests
           for script in frontend/*.js; do node --check "$script"; done
+          node --test tests/frontend.test.js
       - name: Offline authentication, quality and decision tests
         run: |
           python -m coverage run -m unittest discover -s tests -v

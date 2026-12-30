@@ -1,4 +1,5 @@
 """信贷业务领域模型（进件申请）。"""
+
 from datetime import date, datetime
 from enum import Enum
 from typing import List, Optional
@@ -79,6 +80,7 @@ class DocType(str, Enum):
 # ============================================================
 class Applicant(BaseModel):
     """申请人信息。"""
+
     model_config = ConfigDict(extra="ignore")
 
     applicant_id: str = Field(description="申请人编号")
@@ -108,6 +110,7 @@ class Applicant(BaseModel):
 
 class DeviceInfo(BaseModel):
     """申请设备指纹信息。"""
+
     model_config = ConfigDict(extra="ignore")
 
     device_id: str = Field(description="设备唯一标识")
@@ -135,6 +138,7 @@ class DeviceInfo(BaseModel):
 
 class Document(BaseModel):
     """进件影像资料（存储于MinIO）。"""
+
     model_config = ConfigDict(extra="ignore")
 
     doc_type: DocType = Field(description="资料类型")
@@ -144,6 +148,7 @@ class Document(BaseModel):
 
 class LoanRequest(BaseModel):
     """借款申请信息。"""
+
     model_config = ConfigDict(extra="ignore")
 
     amount: float = Field(gt=0, le=5_000_000, description="申请金额（元）")
@@ -155,6 +160,7 @@ class LoanRequest(BaseModel):
 
 class LoanApplication(BaseModel):
     """进件申请（业务接入层进入风控中台的主数据）。"""
+
     model_config = ConfigDict(extra="ignore")
 
     application_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$", description="申请单号")

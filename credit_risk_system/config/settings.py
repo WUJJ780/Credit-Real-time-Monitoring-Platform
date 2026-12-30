@@ -1,4 +1,5 @@
 """全局配置：从 .env.local 读取环境变量，未配置时使用安全默认值。"""
+
 import json
 import os
 from pathlib import Path
